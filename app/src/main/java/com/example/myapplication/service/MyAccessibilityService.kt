@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.myapplication.activity.ActionExecutor
@@ -621,6 +622,38 @@ class MyAccessibilityService : AccessibilityService() {
                     Log.w(TAG, " rootInActiveWindow es NULL")
                 }
             }
+            // Anuncios: omitir automáticamente
+            adSkipJob?.cancel()
+            adSkipJob = serviceScope.launch {
+                delay(2000L)
+                checkAndDismissAds()
+            }
+        }
+    }
+
+    private var adSkipJob: kotlinx.coroutines.Job? = null
+
+    private fun checkAndDismissAds() {
+        val root = rootInActiveWindow ?: return
+        val pkg = root.packageName?.toString() ?: return
+
+        val adsKeywords = listOf(
+            "saltar anuncio", "saltar publicidad", "saltar", "skip ad", "skip",
+            "cerrar anuncio", "cerrar publicidad", "cerrar", "dismiss ad", "dismiss",
+            "no thanks", "no, gracias", "no gracias", "omitir",
+            "×", "✕"
+        )
+
+        for (keyword in adsKeywords) {
+            try {
+                val nodes = root.findAccessibilityNodeInfosByText(keyword)
+                for (node in nodes) {
+                    if (node.isVisibleToUser && hacerClicEnNodoOAncestros(node)) {
+                        Log.d(TAG, "[AD-SKIP] Anuncio omitido: '$keyword' en $pkg")
+                        return
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
     private fun intentarReproducirPrimerVideo(root: AccessibilityNodeInfo) {
@@ -1486,6 +1519,13 @@ class MyAccessibilityService : AccessibilityService() {
                         ActionExecutor.openApp(this@MyAccessibilityService, "com.google.android.youtube")
                     }
                     waitTime = 2000L
+                }
+                "open_note" -> {
+                    val action = accion.params?.get("action") as? String ?: "open"
+                    val text = accion.params?.get("text") as? String ?: ""
+                    Log.d(TAG, "│  open_note: action='$action' text='$text'")
+                    ActionExecutor.openNote(this@MyAccessibilityService, action, text)
+                    waitTime = 1500L
                 }
                 "navigate_to" -> {
                     val destination = accion.params?.get("destination") as? String ?: ""
@@ -2838,7 +2878,23 @@ class MyAccessibilityService : AccessibilityService() {
             "recents"       -> performGlobalAction(GLOBAL_ACTION_RECENTS)
             "lock"          -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
             "screenshot"    -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            "media_play_pause" -> enviarMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "media_next"       -> enviarMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_NEXT)
+            "media_previous"   -> enviarMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            "media_stop"       -> enviarMediaKeyEvent(KeyEvent.KEYCODE_MEDIA_STOP)
             else            -> Log.w(TAG, "Acción global desconocida: $actionType")
+        }
+    }
+
+    private fun enviarMediaKeyEvent(keycode: Int) {
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            val down = KeyEvent(KeyEvent.ACTION_DOWN, keycode)
+            val up = KeyEvent(KeyEvent.ACTION_UP, keycode)
+            audioManager.dispatchMediaKeyEvent(down)
+            audioManager.dispatchMediaKeyEvent(up)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error enviando media key: ${e.message}")
         }
     }
     fun scroll(direction: String) {

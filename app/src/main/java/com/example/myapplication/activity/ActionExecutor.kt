@@ -746,6 +746,148 @@ object ActionExecutor {
             Log.e("ActionExecutor", " Error: ${e.message}")
         }
     }
+    fun openNote(context: Context, action: String, text: String = "") {
+        val keepPkg = "com.google.android.keep"
+        val pm = context.packageManager
+        val keepInstalled = try { pm.getLaunchIntentForPackage(keepPkg) != null } catch (_: Exception) { false }
+
+        // Copiar al clipboard como respaldo
+        if (text.isNotBlank()) {
+            try {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Nota Nexus", text))
+                Log.d("ActionExecutor", "Texto copiado al clipboard: '$text'")
+            } catch (_: Exception) {}
+        }
+
+        try {
+            when (action) {
+                "new" -> {
+                    val opened = if (text.isNotBlank()) {
+                        // 1. Intent ACTION_SEND directo a Keep
+                        var ok = false
+                        if (keepInstalled) {
+                            try {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    type = "text/plain"
+                                    setPackage(keepPkg)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                ok = true
+                            } catch (_: Exception) {}
+                        }
+                        // 2. Fallback: ACTION_INSERT nota genérica
+                        if (!ok) {
+                            try {
+                                val intent = Intent(Intent.ACTION_INSERT).apply {
+                                    type = "vnd.android.cursor.item/note"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                ok = true
+                            } catch (_: Exception) {}
+                        }
+                        // 3. Fallback: ACTION_SEND sin package (chooser)
+                        if (!ok) {
+                            try {
+                                val intent = Intent(Intent.ACTION_SEND).apply {
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                    type = "text/plain"
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "Crear nota"))
+                                ok = true
+                            } catch (_: Exception) {}
+                        }
+                        ok
+                    } else {
+                        // Sin texto: solo abrir Keep
+                        if (keepInstalled) {
+                            try {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setPackage(keepPkg)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(intent)
+                                true
+                            } catch (_: Exception) { false }
+                        } else false
+                    }
+
+                    if (opened) {
+                        android.widget.Toast.makeText(context, "Nota creada", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+
+                    // Auto-guardar: Keep auto-guarda al salir
+                    if (opened && text.isNotBlank()) {
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            try {
+                                val backIntent = Intent("JARVIS.EXECUTE_ACTIONS").apply {
+                                    putExtra("actions_json", Gson().toJson(listOf(
+                                        ActionDto(tipo = "global_action", params = mapOf("action" to "back"))
+                                    )))
+                                    putExtra("texto_original", "guardar_nota")
+                                    putExtra("intencion_original", "guardar_nota")
+                                    setPackage(context.packageName)
+                                }
+                                context.sendBroadcast(backIntent)
+                                Log.d("ActionExecutor", "Auto-guardando nota: back press")
+                            } catch (_: Exception) {}
+                        }, 3000L)
+                    } else if (!opened) {
+                        Log.w("ActionExecutor", "No se pudo abrir ninguna app de notas")
+                    }
+                }
+                else -> {
+                    // "open": abrir app de notas
+                    val notesPkgs = listOfNotNull(
+                        if (keepInstalled) keepPkg else null,
+                        "com.samsung.android.app.notes",
+                        "com.miui.notes",
+                        "com.microsoft.office.onenote",
+                        "com.evernote"
+                    )
+                    var opened = false
+                    for (pkg in notesPkgs) {
+                        try {
+                            val launchIntent = pm.getLaunchIntentForPackage(pkg)
+                            if (launchIntent != null) {
+                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(launchIntent)
+                                opened = true
+                                break
+                            }
+                        } catch (_: Exception) {}
+                    }
+                    if (!opened) {
+                        val installedApps = pm.getInstalledApplications(0)
+                        for (app in installedApps) {
+                            val label = pm.getApplicationLabel(app).toString().lowercase()
+                            if (label.contains("nota") || label.contains("note") || label.contains("memo")) {
+                                val launchIntent = pm.getLaunchIntentForPackage(app.packageName)
+                                if (launchIntent != null) {
+                                    launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    context.startActivity(launchIntent)
+                                    opened = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (!opened) {
+                        Log.w("ActionExecutor", "No se encontró ninguna app de notas instalada")
+                        android.widget.Toast.makeText(context, "No hay app de notas instalada", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("ActionExecutor", "Error abriendo notas: ${e.message}")
+        }
+    }
+
     fun navigateTo(context: Context, lat: Double, lng: Double, name: String) {
         val uri = "google.navigation:q=${lat},${lng}&mode=d"
         val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).apply {

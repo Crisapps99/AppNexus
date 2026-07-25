@@ -32,16 +32,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.myapplication.activity.LoginActivity
 import com.example.myapplication.ui.JarvisOrb
 import com.ncorti.slidetoact.SlideToActView
-import kotlinx.coroutines.delay
-import android.graphics.BlurMaskFilter
-import android.graphics.Paint
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.center
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-
 // Easing personalizado que imita OvershootInterpolator
 class OvershootEasing(private val tension: Float = 1.5f) : Easing {
     override fun transform(x: Float): Float {
@@ -59,6 +49,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         enableEdgeToEdge()
         setContent {
             val resetKey by sliderResetKey

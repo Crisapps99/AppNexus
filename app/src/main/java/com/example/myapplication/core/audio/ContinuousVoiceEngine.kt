@@ -71,6 +71,7 @@ class ContinuousVoiceEngine(
     @Volatile private var voskListo = false
     private val voskLock = ReentrantLock()
     @Volatile private var wakeWordCooldown = false
+    @Volatile private var wakeWordFlowCancelled = false
 
     // ── Google Cloud STT (LISTENING) ────────────────────────────────────────
     private lateinit var grpcRecognizer: GrpcVoiceRecognizer
@@ -449,7 +450,7 @@ class ContinuousVoiceEngine(
     // AUDIO CAPTURE LOOP
     // ────────────────────────────────────────────────────────────────────────
 
-    private fun startAudioCapture() {
+    private fun startAudioCapture(retryCount: Int = 3) {
         if (!hasAudioPermission()) {
             Log.e(TAG, " Permiso RECORD_AUDIO no concedido")
             return
@@ -462,48 +463,74 @@ class ContinuousVoiceEngine(
         val minBuffer = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         val bufferSize = maxOf(minBuffer * 4, FRAME_LENGTH * 8)
 
-        try {
-            releaseAudioRecord()
-            audioRecord = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT, bufferSize
-            )
+        var lastError: String? = null
+        for (attempt in 1..retryCount) {
+            try {
+                releaseAudioRecord()
+                audioRecord = AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT, bufferSize
+                )
 
-            if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, " AudioRecord no inicializado")
-                audioRecord = null
+                if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
+                    lastError = "AudioRecord no inicializado (intento $attempt/$retryCount)"
+                    Log.e(TAG, lastError!!)
+                    audioRecord = null
+                    if (attempt < retryCount) {
+                        Thread.sleep(500L * attempt)
+                        continue
+                    }
+                    return
+                }
+
+                audioRecord?.startRecording()
+                isRunning = true
+                startVoskWakeWordMode()
+                startCaptureLoop()
+                Log.i(TAG, " Motor de audio iniciado en modo WAKE_WORD (intento $attempt)")
                 return
+
+            } catch (e: SecurityException) {
+                lastError = "SecurityException: ${e.message} (intento $attempt/$retryCount)"
+                Log.e(TAG, lastError!!)
+                releaseAudioRecord()
+                if (attempt < retryCount) {
+                    try { Thread.sleep(1000L * attempt) } catch (_: InterruptedException) {}
+                }
             }
-
-            audioRecord?.startRecording()
-            isRunning = true
-            startVoskWakeWordMode()
-            startCaptureLoop()
-            Log.i(TAG, " Motor de audio iniciado en modo WAKE_WORD")
-
-        } catch (e: SecurityException) {
-            Log.e(TAG, " Error iniciando AudioRecord: ${e.message}")
-            releaseAudioRecord()
         }
+        Log.e(TAG, " No se pudo iniciar AudioRecord tras $retryCount intentos: $lastError")
+        onError("Error al iniciar captura de audio")
     }
 
     private fun startCaptureLoop() {
         captureJob = engineScope.launch {
             val buffer = ShortArray(FRAME_LENGTH)
             Log.d(TAG, " Loop de captura iniciado")
+            var consecutiveErrors = 0
 
             while (isRunning) {
                 val read = try {
                     audioRecord?.read(buffer, 0, FRAME_LENGTH) ?: break
                 } catch (e: SecurityException) {
                     Log.e(TAG, " SecurityException en lectura: ${e.message}")
-                    break
+                    consecutiveErrors++
+                    if (consecutiveErrors >= 3) {
+                        Log.e(TAG, " Demasiados errores consecutivos, reiniciando captura...")
+                        restartAudioCapture()
+                        return@launch
+                    }
+                    delay(100)
+                    continue
                 }
+
+                consecutiveErrors = 0
 
                 if (read == AudioRecord.ERROR_INVALID_OPERATION ||
                     read == AudioRecord.ERROR_BAD_VALUE) {
                     Log.e(TAG, " Error fatal AudioRecord: $read")
-                    break
+                    restartAudioCapture()
+                    return@launch
                 }
                 if (read <= 0) { delay(10); continue }
 
@@ -548,6 +575,20 @@ class ContinuousVoiceEngine(
             }
             Log.d(TAG, " Loop de captura terminado")
         }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // RESTAURACIÓN AUTOMÁTICA
+    // ────────────────────────────────────────────────────────────────────────
+
+    private fun restartAudioCapture() {
+        Log.w(TAG, "♻️ Reiniciando captura de audio automáticamente...")
+        captureJob?.cancel()
+        isRunning = false
+        releaseAudioRecord()
+        mainHandler.postDelayed({
+            startAudioCapture(retryCount = 2)
+        }, 500)
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -719,6 +760,12 @@ class ContinuousVoiceEngine(
         sesionListeningStartTimestamp = System.currentTimeMillis()
 
         mainHandler.postDelayed({
+            if (wakeWordFlowCancelled) {
+                wakeWordFlowCancelled = false
+                startVoskWakeWordMode()
+                Log.d(TAG, "Wake word flow cancelado por Gemini Live")
+                return@postDelayed
+            }
             if (grpcListo) {
                 grpcActivo = true
                 grpcRecognizer.startStreaming("es-ES")
@@ -850,6 +897,32 @@ class ContinuousVoiceEngine(
             }
         }
         audioRecord = null
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // CANCEL WAKE WORD FLOW
+    // ────────────────────────────────────────────────────────────────────────
+
+    fun cancelWakeWordHandling() {
+        wakeWordFlowCancelled = true
+        wakeWordCooldown = false
+        mainHandler.removeCallbacksAndMessages(null)
+        startVoskWakeWordMode()
+    }
+
+    fun pauseCapture() {
+        captureJob?.cancel()
+        captureJob = null
+        releaseAudioRecord()
+        desactivarDucking()
+        Log.d(TAG, "Captura de audio pausada para Gemini Live")
+    }
+
+    fun resumeCapture() {
+        if (!isRunning) return
+        activarDuckingPermanente()
+        startAudioCapture()
+        Log.d(TAG, "Captura de audio reanudada tras Gemini Live")
     }
 
     // ────────────────────────────────────────────────────────────────────────

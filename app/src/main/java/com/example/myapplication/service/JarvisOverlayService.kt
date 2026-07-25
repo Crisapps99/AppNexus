@@ -5,13 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.text.Html
 import android.util.Log
 import android.view.*
 import androidx.compose.runtime.Recomposer
@@ -28,6 +28,7 @@ import com.example.myapplication.activity.JarActivity
 import com.example.myapplication.core.audio.ContinuousVoiceEngine
 import com.example.myapplication.core.integrations.SearchResult
 import com.example.myapplication.core.memory.ScreenMemory
+import com.example.myapplication.core.util.NexusLogger
 import com.example.myapplication.core.voice.JarvisState
 import com.example.myapplication.core.voice.JarvisUi
 import com.example.myapplication.core.voice.JarvisVoiceController
@@ -51,22 +52,34 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
 
     private var stepsJob: Job? = null
     // ── Control ──────────────────────────────────────────────────────────────
-    private lateinit var controller: JarvisVoiceController
+    private var controller: JarvisVoiceController? = null
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val mainHandler  = Handler(Looper.getMainLooper())
-    private lateinit var voiceEngine: ContinuousVoiceEngine
+    private var voiceEngine: ContinuousVoiceEngine? = null
 
     @Volatile private var wakeWordPaused = false
-    private var isOverlayReady = false
+    @Volatile private var isOverlayReady = false
     private var ultimoResultadoBusqueda: SearchResult? = null
 
     // Typewriter
     private var typewriterJob: Job? = null
 
+    // Auto-hide timer for results panel
+    private var panelAutoHideJob: Job? = null
+    private val PANEL_AUTO_HIDE_DELAY_MS = 5000L
+
+    // Watchdog timer global
+    private var watchdogJob: Job? = null
+    private val WATCHDOG_TIMEOUT_MS = 30_000L
+
+    // Health check
+    private var healthCheckJob: Job? = null
+
     companion object {
         private const val TAG           = "JARVIS_OVERLAY"
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID   = "nexus_overlay"
+        private const val PREFS_NAME   = "nexus_overlay_state"
     }
     private val chatRepository by lazy { ChatRepository(this) }
     // ── Lifecycle owner para ComposeView (requerido fuera de Activity) ───────
@@ -80,13 +93,12 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             if (intent?.action == "JARVIS.SHOW_WHATSAPP_PREVIEW") {
                 val contact = intent.getStringExtra("contact") ?: return
                 val message = intent.getStringExtra("message") ?: return
-                Log.d(TAG, " Mostrando preview de WhatsApp para $contact")
+                NexusLogger.d(TAG, "Mostrando preview de WhatsApp para $contact")
                 mainHandler.post {
                     uiState.pendingWhatsappContact = contact
                     uiState.pendingWhatsappMessage = message
                     uiState.showWhatsappPreview = true
                     uiState.showPanel = true
-                    // Aseguramos que el overlay sea visible
                     showOverlay()
                 }
             }
@@ -94,42 +106,66 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     }
     override fun onCreate() {
         super.onCreate()
-        Log.d(TAG, " Servicio creado")
+        NexusLogger.d(TAG, "Servicio creado")
         startForeground(NOTIFICATION_ID, createNotification())
         lifecycleOwner.start()
-        createOverlay()
+        restoreSavedState()
 
-        mainHandler.postDelayed({
-            controller = JarvisVoiceController(
-                context              = this,
-                ui                   = this,
-                scope                = serviceScope,
-                porcupineController  = this,
-                uiState = uiState,
-                chatRepository = chatRepository
-            )
-            forceOpenDatabase()
-            controller.init()
-            showOverlay()
-            uiState.transcription = "Di 'Hey Nexus' para activarme"
-        }, 900)
+        serviceScope.launch {
+            delay(300)
+            createOverlay()
+            delay(600)
+            initController()
+        }
 
         registerReceiver(whatsappPreviewReceiver, IntentFilter("JARVIS.SHOW_WHATSAPP_PREVIEW"),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Context.RECEIVER_NOT_EXPORTED else 0)
+
+        startWatchdog()
+        startHealthCheck()
+    }
+
+    private fun initController() {
+        if (!isOverlayReady) {
+            NexusLogger.w(TAG, "Overlay no listo, reintentando en 1s...")
+            mainHandler.postDelayed({ initController() }, 1000)
+            return
+        }
+        try {
+            controller = JarvisVoiceController(
+                context = this,
+                ui = this,
+                scope = serviceScope,
+                porcupineController = this,
+                uiState = uiState,
+                chatRepository = chatRepository
+            )
+            controller?.let { ctrl ->
+                forceOpenDatabase()
+                ctrl.init()
+                showOverlay()
+            }
+            uiState.transcription = "Di 'Hey Nexus' para activarme"
+            NexusLogger.d(TAG, "Controlador inicializado correctamente")
+        } catch (e: Exception) {
+            NexusLogger.e(TAG, "Error iniciando controlador: ${e.message}", e)
+            mainHandler.postDelayed({ initController() }, 3000)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        unregisterReceiver(whatsappPreviewReceiver)
-        if (::controller.isInitialized) controller.destroy()
+        watchdogJob?.cancel()
+        healthCheckJob?.cancel()
+        runCatching { unregisterReceiver(whatsappPreviewReceiver) }
+        controller?.destroy()
+        controller = null
         composeView?.let {
-            try { windowManager?.removeView(it) } catch (e: Exception) {
-                Log.e(TAG, "Error removiendo overlay: ${e.message}")
-            }
+            runCatching { windowManager?.removeView(it) }
         }
         lifecycleOwner.stop()
         serviceScope.cancel()
-        Log.d(TAG, "Servicio destruido")
+        NexusLogger.d(TAG, "Servicio destruido")
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -138,29 +174,24 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         mainHandler.post {
             if (!isOverlayReady) return@post
             uiState.userTranscription = text
-            // Si el usuario está hablando, cancelamos cualquier temporizador de borrado
             if (text.isNotBlank()) {
                 mainHandler.removeCallbacksAndMessages("HIDE_UI_IDLE")
+                resetWatchdog()
             }
         }
     }
+
     private fun forceOpenDatabase() {
-        try {
+        runCatching {
             val db = ChatDatabase.getDatabase(this)
             val dao = db.chatMessageDao()
             serviceScope.launch {
                 val sessionId = chatRepository.getSessionId()
                 val count = dao.getMessagesForSession(sessionId).firstOrNull()?.size ?: 0
-                Log.d(TAG, " Base de datos abierta, mensajes: $count")
-
-                //  También imprime los mensajes para verlos en logs
-                val messages = dao.getMessagesForSession(sessionId).firstOrNull()
-                messages?.forEach { msg ->
-                    Log.d(TAG, " [${msg.sender}] ${msg.content}")
-                }
+                NexusLogger.d(TAG, "Base de datos abierta, mensajes: $count")
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error abriendo BD: ${e.message}")
+        }.onFailure { e ->
+            NexusLogger.e(TAG, "Error abriendo BD: ${e.message}", e)
         }
     }
 
@@ -175,31 +206,24 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             composeView = ComposeView(this).apply {
                 setContent {
                     JarvisOverlayContent(
-                        uiState      = uiState,
-                        barState     = barState,
+                        uiState = uiState,
+                        barState = barState,
                         chatRepository = chatRepository,
-                        onMicClick = {
-                            onWakeWordDetected()
-                        },
+                        onMicClick = { onWakeWordDetected() },
                         onPauseClick = {
-                            if (::controller.isInitialized) {
-                                controller.detenerAudio()
-                                renderState(com.example.myapplication.core.voice.JarvisState.IDLE)
+                            controller?.let {
+                                it.detenerAudio()
+                                renderState(JarvisState.IDLE)
                             }
                         },
-                        onBackgroundClick = {
-                            handleBackgroundDismiss()
-                        },
+                        onBackgroundClick = { handleBackgroundDismiss() },
+                        onPanelTouch = { resetPanelAutoHideTimer() },
                         onOrbClick = {
-                            // Oculta el overlay de inmediato (sin animación)
                             composeView?.apply {
                                 visibility = View.GONE
                                 alpha = 0f
                             }
-                            if (::controller.isInitialized) {
-                                controller.detenerSesionCompleta()
-                            }
-                            // Abre la actividad principal con flag de reinicio
+                            controller?.detenerSesionCompleta()
                             val intent = Intent(this@JarvisOverlayService, JarActivity::class.java).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 putExtra("reset_to_wakeword", true)
@@ -207,25 +231,22 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
                             startActivity(intent)
                         },
                         onSendMessage = { text ->
-                            //  Enviar mensaje escrito al servidor
-                            if (::controller.isInitialized) {
-                                controller.enviarComandoAlServidor(text)
-                            }
+                            controller?.enviarComandoAlServidor(text)
                         }
                     )
                 }
             }
 
-            // Conectar ComposeView al LifecycleOwner del Service
-            composeView!!.setViewTreeLifecycleOwner(lifecycleOwner)
-            composeView!!.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
+            composeView?.let { view ->
+                view.setViewTreeLifecycleOwner(lifecycleOwner)
+                view.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
 
-            // Recomposer manual (necesario en un Service sin Activity)
-            val coroutineContext = AndroidUiDispatcher.CurrentThread
-            val runRecomposeScope = CoroutineScope(coroutineContext)
-            val recomposer = Recomposer(coroutineContext)
-            composeView!!.compositionContext = recomposer
-            runRecomposeScope.launch { recomposer.runRecomposeAndApplyChanges() }
+                val coroutineContext = AndroidUiDispatcher.CurrentThread
+                val runRecomposeScope = CoroutineScope(coroutineContext)
+                val recomposer = Recomposer(coroutineContext)
+                view.compositionContext = recomposer
+                runRecomposeScope.launch { recomposer.runRecomposeAndApplyChanges() }
+            }
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -236,7 +257,6 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                         WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-
                 PixelFormat.TRANSLUCENT
             )
             params.gravity = Gravity.BOTTOM
@@ -244,37 +264,22 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             windowManager?.addView(composeView, params)
             composeView?.visibility = View.GONE
             isOverlayReady = true
-            Log.d(TAG, " Overlay Compose creado")
+            NexusLogger.d(TAG, "Overlay Compose creado")
         } catch (e: Exception) {
-            Log.e(TAG, " Error creando overlay: ${e.message}")
+            NexusLogger.e(TAG, "Error creando overlay: ${e.message}", e)
             isOverlayReady = false
         }
     }
-    private val resetReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == "JARVIS.RESET_COMPLETE") {
-                Log.d(TAG, " Reset completo recibido por broadcast")
-                handleBackgroundDismiss()
-            }
-        }
-    }
-
-    // En JarvisOverlayService.kt
 
     private fun handleBackgroundDismiss() {
-        Log.d(TAG, " Reset completo por clic en fondo")
+        NexusLogger.d(TAG, "Clic en fondo - ocultando panel, wake word activo")
         mainHandler.removeCallbacksAndMessages(null)
-        // 1. Detener cualquier sesión activa
-        if (::controller.isInitialized) {
-            controller.volverAWakeWordPorClicAfuera()
-        }
+        resetWatchdog()
 
-        // 2. Resetear TODOS los estados de UI
+        controller?.volverAWakeWordPorClicAfuera()
+
         mainHandler.post {
-            // Resetear estado a IDLE
             uiState.applyJarvisState(JarvisState.IDLE)
-
-            // Limpiar todos los paneles y resultados
             uiState.clearPanel()
             uiState.clearMusicResult()
             uiState.showWhatsappPreview = false
@@ -286,23 +291,15 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             uiState.pendingWhatsappContact = ""
             uiState.pendingWhatsappMessage = ""
 
-            // Forzar estado IDLE en la barra
             barState.updateProgress(0.15f)
+            barState.animateOrbExpansion(1f, 0f)
 
-            // OCULTAR EL OVERLAY
-            composeView?.apply {
-                visibility = View.GONE
-                alpha = 0f
-            }
-
-            // Reanudar wake word si estaba pausado
             resumeWakeWordDetection()
         }
 
-        serviceScope.coroutineContext.cancelChildren()
-
-        Log.d(TAG, " Reset completo - Modo wake word activo")
+        NexusLogger.d(TAG, "Panel ocultado - modo wake word activo con barra visible")
     }
+
     // ────────────────────────────────────────────────────────────────────────
     // JarvisUi
     // ────────────────────────────────────────────────────────────────────────
@@ -316,6 +313,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             if (!isOverlayReady) return@post
             uiState.applyText(text)
             uiState.showPanel = true
+            resetWatchdog()
         }
     }
 
@@ -323,6 +321,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         mainHandler.post {
             if (!isOverlayReady) return@post
             uiState.applyImages(urls)
+            resetWatchdog()
         }
     }
 
@@ -330,20 +329,16 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         mainHandler.post {
             if (!isOverlayReady) return@post
 
-            //  Si hay resultado de música, NO resetear el panel
             if (uiState.showMusicResult && state == JarvisState.IDLE) {
-                // Mantener el panel visible con el resultado de música
-                uiState.showPanel = true
-                return@post
+                uiState.showPanel = true; return@post
             }
-
-            //  Si hay WhatsApp preview, NO resetear
             if (uiState.showWhatsappPreview && state == JarvisState.IDLE) {
-                uiState.showPanel = true
-                return@post
+                uiState.showPanel = true; return@post
+            }
+            if (uiState.fullHtmlText.isNotBlank() && state == JarvisState.IDLE) {
+                uiState.showPanel = true; return@post
             }
 
-            // Aplicar el estado normalmente
             uiState.applyJarvisState(state)
             barState.animateWithEnergy(when (state) {
                 JarvisState.LISTENING -> 0.7f
@@ -352,10 +347,18 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
                 JarvisState.IDLE      -> 0.15f
             })
 
+            val (orbScale, orbOffset) = when (state) {
+                JarvisState.IDLE      -> 1f to 0f
+                JarvisState.LISTENING -> 2.5f to -80f
+                JarvisState.THINKING  -> 3.5f to -140f
+                JarvisState.SPEAKING  -> 2.0f to -60f
+            }
+            barState.animateOrbExpansion(orbScale, orbOffset)
+
             if (state == JarvisState.IDLE) {
                 resumeWakeWordDetection()
             }
-
+            resetWatchdog()
             mainHandler.removeCallbacksAndMessages("HIDE_UI_IDLE")
         }
     }
@@ -388,39 +391,122 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         mainHandler.post {
             if (!isOverlayReady) return@post
 
-            // Cancelar animaciones anteriores
             stepsJob?.cancel()
             typewriterJob?.cancel()
 
-            // Mostrar panel
             uiState.showPanel = true
-
-            // 1. GUARDAR IMÁGENES
             uiState.imageUrls = imagenes.take(6)
-
-            // 2. GUARDAR FUENTES
             uiState.sourceUrls = fuentes
-
-
-            uiState.typewriterText = ""  //  Limpiar antes de empezar
+            uiState.typewriterText = ""
             uiState.fullHtmlText = html.ifBlank { textoCompleto }
-            // Mostrar overlay
             showOverlay()
+            startPanelAutoHideTimer()
+            resetWatchdog()
         }
     }
-    // ────────────────────────────────────────────────────────────────────────
-    // Panel helpers
-    // ────────────────────────────────────────────────────────────────────────
+
+    fun startPanelAutoHideTimer() {
+        panelAutoHideJob?.cancel()
+        val delayMs = if (uiState.fullHtmlText.length > 100) PANEL_AUTO_HIDE_DELAY_MS * 2 else PANEL_AUTO_HIDE_DELAY_MS
+        panelAutoHideJob = serviceScope.launch {
+            delay(delayMs)
+            if (uiState.showPanel && !uiState.showConversation) {
+                uiState.showPanel = false
+            }
+        }
+    }
+
+    fun resetPanelAutoHideTimer() {
+        if (uiState.showPanel) {
+            startPanelAutoHideTimer()
+        }
+    }
 
     private fun ocultarPanelResultados() {
         uiState.hidePanel()
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // WAKE WORD / SESIÓN
+    // WATCHDOG — Timeout global de operación
     // ────────────────────────────────────────────────────────────────────────
 
+    private fun startWatchdog() {
+        watchdogJob?.cancel()
+        watchdogJob = serviceScope.launch {
+            while (isActive) {
+                delay(WATCHDOG_TIMEOUT_MS)
+                if (uiState.jarvisState != JarvisState.IDLE) {
+                    NexusLogger.w(TAG, "Watchdog: operación excedió $WATCHDOG_TIMEOUT_MS ms, volviendo a IDLE")
+                    mainHandler.post {
+                        renderState(JarvisState.IDLE)
+                        controller?.resetCompleto()
+                    }
+                }
+            }
+        }
+    }
 
+    private fun resetWatchdog() {
+        watchdogJob?.cancel()
+        startWatchdog()
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // HEALTH CHECK — Verificación periódica de componentes
+    // ────────────────────────────────────────────────────────────────────────
+
+    private fun startHealthCheck() {
+        healthCheckJob?.cancel()
+        healthCheckJob = serviceScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                performHealthCheck()
+            }
+        }
+    }
+
+    private suspend fun performHealthCheck() {
+        if (!isOverlayReady) {
+            NexusLogger.w(TAG, "HealthCheck: overlay no listo, reintentando...")
+            createOverlay()
+            return
+        }
+
+        val ctrl = controller
+        if (ctrl == null) {
+            NexusLogger.w(TAG, "HealthCheck: controller nulo, reinicializando...")
+            initController()
+            return
+        }
+
+        if (uiState.jarvisState == JarvisState.IDLE && !wakeWordPaused) {
+            NexusLogger.d(TAG, "HealthCheck: todo OK (IDLE, wake word activo)")
+        }
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // STATE PERSISTENCE — Guardar/Restaurar estado del overlay
+    // ────────────────────────────────────────────────────────────────────────
+
+    private fun getPrefs(): SharedPreferences {
+        return getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
+
+    private fun restoreSavedState() {
+        val prefs = getPrefs()
+        val savedText = prefs.getString("fullHtmlText", "") ?: ""
+        if (savedText.isNotBlank()) {
+            uiState.fullHtmlText = savedText
+            uiState.showPanel = true
+            uiState.transcription = prefs.getString("transcription", "") ?: ""
+            NexusLogger.d(TAG, "Estado restaurado desde SharedPreferences")
+        }
+        prefs.edit().clear().apply()
+    }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // WAKE WORD / SESIÓN
+    // ────────────────────────────────────────────────────────────────────────
 
     private fun onWakeWordDetected() {
         showOverlay()
@@ -428,8 +514,18 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         uiState.clearPanel()
         uiState.showPanel = false
         uiState.applyJarvisState(JarvisState.LISTENING)
-        if (::controller.isInitialized) controller.detenerSesionCompleta()
-        serviceScope.launch { controller.startInteraction() }
+        barState.animateOrbExpansion(2.5f, -80f)
+        barState.animateWithEnergy(0.7f)
+        controller?.detenerSesionCompleta()
+        serviceScope.launch {
+            val ctrl = controller ?: return@launch
+            if (ctrl.usarGeminiLive) {
+                ctrl.startGeminiLive()
+            } else {
+                ctrl.startInteraction()
+            }
+        }
+        resetWatchdog()
     }
 
     // ────────────────────────────────────────────────────────────────────────
@@ -438,9 +534,9 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     override fun updateProcessingSteps(steps: List<ProcessingStep>) {
         stepsJob?.cancel()
         stepsJob = serviceScope.launch {
-            uiState.processingSteps = steps  // limpia antes de empezar
-
+            uiState.processingSteps = steps
         }
+        resetWatchdog()
     }
 
     private fun showOverlay() {
@@ -461,7 +557,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         composeView?.let {
             it.animate().alpha(0f).setDuration(200).withEndAction {
                 it.visibility = View.GONE
-                if (::controller.isInitialized) controller.detenerSesionCompleta()
+                controller?.detenerSesionCompleta()
                 wakeWordPaused = true
                 resumeWakeWordDetection()
             }.start()
@@ -469,7 +565,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     }
 
     // ────────────────────────────────────────────────────────────────────────
-    // Utilidades copiadas intactas del Service original
+    // Utilidades
     // ────────────────────────────────────────────────────────────────────────
 
     fun mostrarResultadoBusquedaCompleto(resultado: SearchResult) {
@@ -495,23 +591,27 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
 
     private fun ejecutarCopiarTexto(texto: String) {
         if (texto.isBlank()) return
-        (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-            .setPrimaryClip(android.content.ClipData.newPlainText("Nexus", texto))
+        runCatching {
+            (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .setPrimaryClip(android.content.ClipData.newPlainText("Nexus", texto))
+        }
         renderState(JarvisState.IDLE)
-        showText("¡Texto copiado! ")
+        showText("¡Texto copiado!")
     }
 
     private fun ejecutarAbrirNavegador(urls: List<String>) {
         val query = ultimoResultadoBusqueda?.query ?: ""
-        val url   = if (query.isNotBlank()) "https://www.google.com/search?q=${Uri.encode(query)}"
+        val url = if (query.isNotBlank()) "https://www.google.com/search?q=${Uri.encode(query)}"
         else if (urls.isNotEmpty()) urls.first()
         else "https://www.google.com"
-        try {
+        runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK
             })
             renderState(JarvisState.IDLE)
-        } catch (e: Exception) { Log.e(TAG, "Error abriendo navegador: ${e.message}") }
+        }.onFailure { e ->
+            NexusLogger.e(TAG, "Error abriendo navegador: ${e.message}", e)
+        }
     }
 
     private fun endSession() { stopSelf() }
@@ -527,7 +627,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     private fun resumeWakeWordDetection() {
         if (wakeWordPaused && composeView?.visibility != View.VISIBLE) {
             wakeWordPaused = false
-            Log.d(TAG, "Wake word reanudado")
+            NexusLogger.d(TAG, "Wake word reanudado")
         }
     }
 
@@ -538,13 +638,11 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     override fun setOrbVisibility(visible: Boolean) {
         if (visible) {
             showOverlay()
-        } else {
-            //  No ocultar si hay resultado de música activo
-            if (!uiState.showMusicResult) {
-                hideOverlay()
-            }
+        } else if (!uiState.showMusicResult) {
+            hideOverlay()
         }
-    }override fun onRecognizerReady()                 {}
+    }
+    override fun onRecognizerReady()                 {}
     override fun getCurrentScreenText(): List<String> = ScreenMemory.lastSeenTexts
     override fun showToast(text: String)             {}
     override fun getDisplayedText(): String          = uiState.transcription
@@ -570,7 +668,6 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LifecycleOwner + SavedStateRegistryOwner para usar ComposeView en un Service
-// (sin esto ComposeView lanza IllegalStateException)
 // ─────────────────────────────────────────────────────────────────────────────
 internal class ServiceLifecycleOwner : LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
 

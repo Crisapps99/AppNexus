@@ -52,7 +52,8 @@ fun JarvisOrb(
     energy: Float = 0f,
     maxRings: Int = 6,
     showLightCore: Boolean = true,
-    showParticles: Boolean = true
+    showParticles: Boolean = true,
+    expansionProgress: Float = 0f
 ) {
     val density = LocalDensity.current.density
     var timeMs by remember { mutableLongStateOf(0L) }
@@ -75,10 +76,13 @@ fun JarvisOrb(
         val h = size.height
         if (w <= 0 || h <= 0) return@Canvas
 
+        val expScale = 1f + expansionProgress * 0.3f
+
         // Inicializar partículas si la lista está vacía
         if (particles3D.isEmpty()) {
             val r = min(w, h) * 0.40f
-            repeat(25) {
+            val count = (25 + (expansionProgress * 25).toInt()).coerceAtLeast(25)
+            repeat(count) {
                 val theta = (Math.random() * PI).toFloat()
                 val phi = (Math.random() * 2.0 * PI).toFloat()
                 val mRadius = (0.1f + 0.5f * Math.random().toFloat()) * r
@@ -97,7 +101,7 @@ fun JarvisOrb(
             val nativeCanvas = canvas.nativeCanvas
             val cx = w / 2f
             val cy = h / 2f
-            val radius = min(cx, cy) * 0.50f
+            val radius = min(cx, cy) * 0.50f * expScale
             val t = timeMs / 1000.0
 
             val blobPhase = ((sin(t * 1.0 * 2 * PI / 8.0) + 1.0) / 2.0).toFloat()
@@ -106,38 +110,44 @@ fun JarvisOrb(
             val rotationY = (t * 22.0).toFloat()
             val rotationX = 14f * sin(t * 1.1).toFloat()
 
-            // 1. Aura Ambiental
-            paints.ambient.shader = RadialGradient(cx, cy, radius * 1.5f,
-                intArrayOf(android.graphics.Color.argb(35, 0, 218, 243), android.graphics.Color.TRANSPARENT),
+            val auraAlpha = (35 + (expansionProgress * 45).toInt()).coerceAtMost(80)
+            val auraRadius = radius * (1.5f + expansionProgress * 0.5f)
+
+            // 1. Aura Ambiental expandida
+            paints.ambient.shader = RadialGradient(cx, cy, auraRadius,
+                intArrayOf(android.graphics.Color.argb(auraAlpha, 0, 218, 243), android.graphics.Color.TRANSPARENT),
                 floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
-            nativeCanvas.drawCircle(cx, cy, radius * 1.5f, paints.ambient)
+            nativeCanvas.drawCircle(cx, cy, auraRadius, paints.ambient)
+
+            val dynamicRings = (maxRings + (expansionProgress * 2).toInt()).coerceAtMost(8)
 
             // 2. Generar Segmentos de Anillos
             val allSegments = mutableListOf<RingSegment>()
-            if (maxRings >= 1) allSegments += generate3DSegments(cx, cy, radius * 1.06f, inverseBlobPhase, rotationX, rotationY, 0f, 1.2f * density, android.graphics.Color.argb(130, 0, 218, 243), true, energy, t)
+            if (dynamicRings >= 1) allSegments += generate3DSegments(cx, cy, radius * 1.06f, inverseBlobPhase, rotationX, rotationY, 0f, (1.2f + expansionProgress * 0.5f) * density, android.graphics.Color.argb((130 + (expansionProgress * 60).toInt()).coerceAtMost(200), 0, 218, 243), true, energy * (1f + expansionProgress), t)
 
             // Dibujar capas traseras de los anillos externos
-            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid < -2f }, radius, energy, paints)
+            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid < -2f }, radius, energy * (1f + expansionProgress), paints)
 
-            // 3. Núcleo de Luz
+            // 3. Núcleo de Luz (más brillante con expansión)
             if (showLightCore) {
-                val coreR = radius * pulseScale * 0.55f
+                val coreR = radius * pulseScale * (0.55f + expansionProgress * 0.15f)
+                val coreAlpha = (220 + (expansionProgress * 35).toInt()).coerceAtMost(255)
                 paints.prismCore.shader = RadialGradient(cx, cy, coreR,
-                    intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.argb(220, 0, 218, 243), android.graphics.Color.TRANSPARENT),
+                    intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.argb(coreAlpha, 0, 218, 243), android.graphics.Color.TRANSPARENT),
                     floatArrayOf(0.0f, 0.25f, 1.0f), Shader.TileMode.CLAMP)
                 nativeCanvas.drawCircle(cx, cy, coreR, paints.prismCore)
             }
 
-            // 4. Átomo 3D en el centro (reemplaza al rombo)
-            drawAtomStructure(nativeCanvas, cx, cy, radius * pulseScale * 2.8f, rotationX, rotationY, density, paints, col00daf3, timeMs)
+            // 4. Átomo 3D en el centro
+            drawAtomStructure(nativeCanvas, cx, cy, radius * pulseScale * (2.8f + expansionProgress * 1.2f), rotationX + expansionProgress * 5f, rotationY + expansionProgress * 5f, density, paints, col00daf3, timeMs)
 
             // 5. Partículas (enjambre exterior)
             if (showParticles) {
-                drawParticles(nativeCanvas, cx, cy, radius, rotationX, rotationY, particles3D, timeMs, density, paints)
+                drawParticles(nativeCanvas, cx, cy, radius * (1f + expansionProgress * 0.2f), rotationX, rotationY, particles3D, timeMs, density, paints)
             }
 
             // Dibujar capas delanteras de los anillos externos
-            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid >= -2f }, radius, energy, paints)
+            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid >= -2f }, radius, energy * (1f + expansionProgress), paints)
         }
     }
 }

@@ -22,6 +22,7 @@ import com.example.myapplication.core.audio.MusicRecognizerRest
 import com.example.myapplication.core.integrations.LocationHelper
 import com.example.myapplication.core.memory.ScreenMemory
 import com.example.myapplication.core.overlay.NumberedElementsOverlay
+import com.example.myapplication.core.util.TelemetryClient
 import com.example.myapplication.api.*
 import com.example.myapplication.service.MyAccessibilityService
 import com.google.gson.Gson
@@ -37,9 +38,13 @@ import org.json.JSONObject
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.supervisorScope
 import android.os.Vibrator
 import android.os.VibrationEffect
 import android.os.Build
+import com.example.myapplication.BuildConfig
+import com.example.myapplication.core.gemini.GeminiLiveSdkClient
+//import com.example.myapplication.core.gemini.GeminiLiveClient
 import com.example.myapplication.core.integrations.SearchResult
 import com.example.myapplication.data.ChatRepository
 import com.example.myapplication.model.ScreenElement
@@ -52,6 +57,8 @@ import com.example.myapplication.ui.BarColorMode
 import com.example.myapplication.ui.applyJarvisState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
+import retrofit2.Retrofit
+import retrofit2.converter.gson.GsonConverterFactory
 
 
 enum class JarvisState { IDLE, LISTENING, THINKING, SPEAKING }
@@ -112,6 +119,7 @@ class JarvisVoiceController(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var elMediaPlayer: MediaPlayer? = null
 
+    private val textoUsuarioActual = StringBuilder()
 
     // ── Estado de la sesión ─────────────────────────────────────────────────
     private var sesionActiva = false
@@ -164,7 +172,12 @@ class JarvisVoiceController(
     private var timeoutServidor: Runnable? = null
     private val TIMEOUT_SERVIDOR_MS = 15000L  // 15 segundos máximo
     private var isRecognizingMusic = false
-
+//    private var geminiClient: GeminiLiveClient? = null
+//    private var audioStreamer: AudioStreamer? = null
+    private var backendApi: BackendClassifierService? = null
+    private var geminiLiveActive = false
+    var usarGeminiLive: Boolean = true
+    private var geminiSdkClient: GeminiLiveSdkClient? = null
     // ────────────────────────────────────────────────────────────────────────
     // INICIALIZACIÓN
     // ────────────────────────────────────────────────────────────────────────
@@ -172,7 +185,7 @@ class JarvisVoiceController(
     fun init() {
         audioManager = AudioManager(context)
         configurarTts()
-        inicializarWebSocket()
+        if (!usarGeminiLive) inicializarWebSocket()
         if (ActivityCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -182,11 +195,16 @@ class JarvisVoiceController(
         }
 
 
+        try {
         voiceEngine = ContinuousVoiceEngine(
             context = context,
-            // En JarvisVoiceController.kt - En el bloque onWakeWordDetected
             onWakeWordDetected = {
                 Log.d(TAG, "Wakeword detectado por Vosk")
+                if (usarGeminiLive) {
+                    Log.d(TAG, "usarGeminiLive=true → startGeminiLive()")
+                    startGeminiLive()
+                    return@ContinuousVoiceEngine
+                }
                 mainHandler.post {
                     esperandoRespuestaServidor = false
                     estaEnviandoAlServidor = false
@@ -270,38 +288,416 @@ class JarvisVoiceController(
 //                Log.d(TAG, "Timeout reseteado por ciclo SR")
 //            }
         )
+        } catch (e: Exception) {
+            com.example.myapplication.core.util.NexusLogger.e(TAG, "Error creando voiceEngine: ${e.message}", e)
+            ui.showToast("Error al iniciar motor de voz")
+            return
+        }
+        if (!::voiceEngine.isInitialized) {
+            com.example.myapplication.core.util.NexusLogger.e(TAG, "VoiceEngine no inicializado, abortando init()")
+            return
+        }
         registrarReceivers()
         setState(JarvisState.IDLE)
-        Log.i(TAG, " Controlador inicializado")
+        com.example.myapplication.core.util.NexusLogger.i(TAG, "Controlador inicializado")
     }
-//
-//    private fun iniciarModoConversacional() {
-//        Log.d(TAG, " Iniciando modo conversacional - esperando 5 segundos")
-//
-//        // Cancelar timeout anterior si existe
-//        timeoutConversacional?.let { mainHandler.removeCallbacks(it) }
-//
-//        // Pausar wake word
-//        porcupineController?.pausarPorcupine()
-//
-//        // Iniciar escucha continua si no está activa
-//        if (!voiceEngine.isSrSessionActive()) {
-//            voiceEngine.iniciarSesionContinua("es")
-//        }
-//
-//        // Configurar timeout para volver a modo wake word
-//        timeoutConversacional = Runnable {
-//            Log.d(TAG, " 5 segundos sin actividad - volviendo a modo wake word")
-//            finalizarSesionConversacional()
-//        }
-//        mainHandler.postDelayed(timeoutConversacional!!, TIMEOUT_CONVERSACIONAL_MS)
-//
-//        // Reiniciar timeout cada vez que el usuario habla
-//        // Esto se hará desde onSpeechStarted o onFinalResult
-//    }
 
+    fun startGeminiLive() {
+        if (geminiLiveActive) {
+            Log.w(TAG, "Gemini Live ya está activo")
+            return
+        }
 
+        val apiKey = BuildConfig.GEMINI_API_KEY
+        if (apiKey.isBlank()) {
+            Log.e(TAG, "GEMINI_API_KEY no configurada")
+            return
+        }
 
+        porcupineController?.pausarPorcupine()
+        voiceEngine.cancelWakeWordHandling()
+        voiceEngine.pauseCapture()
+
+        audioManagerSystem.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+        audioManagerSystem.isSpeakerphoneOn = true
+        audioManagerSystem.setParameters("aec_enabled=true")
+        audioManagerSystem.setParameters("ns_enabled=true")
+
+        geminiSdkClient = GeminiLiveSdkClient(context, scope)
+        backendApi = createBackendApi()
+        geminiLiveActive = true
+        sesionActiva = true
+
+        com.example.myapplication.core.util.NexusLogger.d(TAG, "Iniciando Gemini Live...")
+
+        scope.launch {
+            supervisorScope {
+                launch {
+                    try {
+                        geminiSdkClient?.connect()
+                    } catch (e: Exception) {
+                        com.example.myapplication.core.util.NexusLogger.e(TAG, "Error conectando Gemini Live SDK: ${e.message}", e)
+                        stopGeminiLive()
+                    }
+                }
+                launch {
+                    geminiSdkClient?.transcript?.collect { texto ->
+                        textoUsuarioActual.append(" ").append(texto)
+                        ui.updateUserTranscription(textoUsuarioActual.toString().trim())
+                    }
+                }
+                launch {
+                    geminiSdkClient?.toolCallReceived?.collect { evento ->
+                        val comando = evento.comando
+                        val id = evento.id
+                        Log.d(TAG, "Tool call SDK recibida: '$comando' (id=$id)")
+
+                        setState(JarvisState.THINKING)
+                        hacerVibrar(50)
+
+                        // ═══════════════════════════════════════════════════════════
+                        // 1. INTENTAR LOCAL PRIMERO (rápido, sin red)
+                        // ═══════════════════════════════════════════════════════════
+                        val localResult = LocalCommandRouter.tryResolveLocally(comando)
+                        if (localResult != null) {
+                            Log.d(
+                                TAG,
+                                "✅ Comando resuelto LOCALMENTE: ${localResult.actions.map { it.tipo }}"
+                            )
+                            ejecutarAccionesTecnicas(localResult.actions, comando, "gemini_local")
+                            hacerVibrar(100)
+                            geminiSdkClient?.sendToolResponse(
+                                id,
+                                localResult.responseText,
+                                success = true
+                            )
+                            textoUsuarioActual.clear()
+                            ui.updateUserTranscription("")
+                            return@collect
+                        }
+
+                        // ═══════════════════════════════════════════════════════════
+                        // 2. SI NO FUE LOCAL → ENVIAR AL SERVIDOR
+                        // ═══════════════════════════════════════════════════════════
+                        Log.d(TAG, " Comando no resuelto localmente, enviando al servidor...")
+
+                        if (backendApi == null) {
+                            geminiSdkClient?.sendToolResponse(
+                                id,
+                                "No pude ejecutar eso, hubo un problema interno.",
+                                success = false
+                            )
+                            textoUsuarioActual.clear()
+                            ui.updateUserTranscription("")
+                            return@collect
+                        }
+
+                        // Obtener ubicación para el contexto
+                        var latitude: Double? = null
+                        var longitude: Double? = null
+                        try {
+                            val location = withTimeoutOrNull(5_000L) {
+                                LocationHelper.getCurrentLocation(context)
+                            }
+                            if (location != null) {
+                                latitude = location.latitude
+                                longitude = location.longitude
+                            }
+                        } catch (_: Exception) {
+                        }
+
+                        try {
+                            val contexto = mutableMapOf<String, Any>()
+                            if (latitude != null && longitude != null) {
+                                contexto["lat"] = latitude
+                                contexto["lon"] = longitude
+                            }
+                            // Enviar apps instaladas al servidor
+                            try {
+                                val apps = getInstalledApps()
+                                if (apps.isNotEmpty()) {
+                                    contexto["installed_apps"] = apps
+                                }
+                            } catch (_: Exception) {
+                            }
+
+                            val result = withTimeoutOrNull(10_000L) {
+                                withContext(Dispatchers.IO) {
+                                    backendApi!!.classifyAction(
+                                        ClassifyActionRequest(
+                                            comando = comando,
+                                            contexto = contexto
+                                        )
+                                    )
+                                }
+                            }
+
+                            if (result == null) {
+                                TelemetryClient.sendLog("WARN", "[SERVER_TIMEOUT] classifyAction timeout tras 10s: '$comando'")
+                                geminiSdkClient?.sendToolResponse(
+                                    id,
+                                    "El servidor tardó demasiado, ¿puedes repetirlo?",
+                                    success = false
+                                )
+                                textoUsuarioActual.clear()
+                                ui.updateUserTranscription("")
+                                return@collect
+                            }
+
+                            if (result.isSuccessful) {
+                                val body = result.body()
+                                if (body?.success == true) {
+                                    if (!body.payload.isNullOrEmpty()) {
+                                        executeAndroidActions(body.payload)
+                                        hacerVibrar(100)
+                                    }
+                                    val mensaje = body.response_text.ifBlank {
+                                        if (body.payload.isNullOrEmpty()) "No logré identificar bien esa acción."
+                                        else "Listo, hecho."
+                                    }
+                                    geminiSdkClient?.sendToolResponse(
+                                        id,
+                                        mensaje,
+                                        success = body.payload != null || body.response_text.isNotBlank()
+                                    )
+                                } else {
+                                    geminiSdkClient?.sendToolResponse(
+                                        id, "No logré identificar bien esa acción.", success = false
+                                    )
+                                }
+                            } else {
+                                geminiSdkClient?.sendToolResponse(
+                                    id,
+                                    "Hubo un error del servidor al ejecutar la acción.",
+                                    success = false
+                                )
+                            }
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Excepción en classifyAction: ${e.message}", e)
+                            geminiSdkClient?.sendToolResponse(
+                                id, "Ocurrió un error inesperado.", success = false
+                            )
+                        } finally {
+                            textoUsuarioActual.clear()
+                            ui.updateUserTranscription("")
+                        }
+                    }
+
+        }
+        // ── Observar estado de conexión ─────────────────────────────────────
+        scope.launch {
+            geminiSdkClient?.connectionState?.collect { state ->
+                when (state) {
+                    is GeminiLiveSdkClient.SdkConnectionState.Connected -> {
+                        setState(JarvisState.LISTENING)
+                        hacerVibrar(100)
+                        Log.d(TAG, "Gemini Live SDK conectado y listo")
+                    }
+                    is GeminiLiveSdkClient.SdkConnectionState.Error -> {
+                        Log.e(TAG, "Error SDK: ${state.message}")
+                        // El SDK intenta reconectar automáticamente
+                    }
+                    else -> {}
+                }
+            }
+        }
+        } // cierra supervisorScope
+    } // cierra scope.launch principal
+
+    // ── Observar pérdida de sesión ──────────────────────────────────────
+    scope.launch {
+        geminiSdkClient?.sessionLost?.collect {
+            Log.d(TAG, "Sesión perdida, SDK intentará reconectar...")
+        }
+    }
+
+    com.example.myapplication.core.util.NexusLogger.d(TAG, "Gemini Live SDK activo")
+    }
+
+    fun stopGeminiLive() {
+        if (!geminiLiveActive) return
+
+        geminiLiveActive = false
+        sesionActiva = false
+
+        geminiSdkClient?.disconnect()
+        geminiSdkClient = null
+
+        audioManagerSystem.mode = android.media.AudioManager.MODE_NORMAL   // ← AÑADIR
+        audioManagerSystem.isSpeakerphoneOn = false
+
+        textoUsuarioActual.clear()          // ← AÑADIR esta línea
+        ui.updateUserTranscription("")      // ← AÑADIR esta línea
+
+        setState(JarvisState.IDLE)
+
+        scope.launch {
+            delay(100)
+            voiceEngine.resumeCapture()
+            delay(200)
+            if (!voiceEngine.isWakeWordMode()) {
+                Log.w(TAG, "resumeCapture no activó wake word, forzando reinicio")
+                voiceEngine.reiniciarWakeWord()
+            }
+        }
+
+        porcupineController?.reanudarPorcupine()
+        Log.d(TAG, "Gemini Live SDK detenido")
+    }
+    private fun executeAndroidActions(payload: List<Map<String, Any>>?) {
+        if (payload.isNullOrEmpty()) return
+
+        val actionDtos = mutableListOf<ActionDto>()
+
+        for (p in payload) {
+            val tipo = (p["tipo"] as? String) ?: ""
+            val params = (p["params"] as? Map<String, Any>) ?: emptyMap()
+
+            // Copiar campos planos del JSON (para android_intent: action, data, package, etc.)
+            @Suppress("UNCHECKED_CAST")
+            val extras = p["extras"] as? Map<String, Any>
+            val actionDto = ActionDto(
+                tipo = tipo,
+                params = params,
+                action = p["action"] as? String,
+                pkg = p["package"] as? String,
+                data = p["data"] as? String,
+                mimeType = p["mime_type"] as? String,
+                extras = extras,
+                component = p["component"] as? String
+            )
+
+            when (tipo) {
+                "open_uber" -> {
+                    var pickupLat = (params["pickup_lat"] as? Number)?.toDouble() ?: 0.0
+                    var pickupLng = (params["pickup_lng"] as? Number)?.toDouble() ?: 0.0
+                    val dropoffLat = (params["dropoff_lat"] as? Number)?.toDouble() ?: 0.0
+                    val dropoffLng = (params["dropoff_lng"] as? Number)?.toDouble() ?: 0.0
+                    val dropoffName = (params["dropoff_name"] as? String) ?: "Destino"
+                    val deeplink = (params["deeplink"] as? String) ?: ""
+                    // Fallback: si no vinieron coordenadas, obtener ubicación local
+                    if (pickupLat == 0.0 && pickupLng == 0.0) {
+                        if (ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                            || ActivityCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                            try {
+                                val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+                                val loc = locationManager.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)
+                                    ?: locationManager.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER)
+                                if (loc != null) {
+                                    pickupLat = loc.latitude
+                                    pickupLng = loc.longitude
+                                }
+                            } catch (_: SecurityException) {}
+                        }
+                    }
+                    ActionExecutor.openUber(context, pickupLat, pickupLng, dropoffLat, dropoffLng, dropoffName, deeplink)
+                }
+                "navigate" -> {
+                    val lat = (params["destination_lat"] as? Number)?.toDouble() ?: 0.0
+                    val lng = (params["destination_lng"] as? Number)?.toDouble() ?: 0.0
+                    val name = (params["destination_name"] as? String) ?: (params["destination"] as? String) ?: "Destino"
+                    ActionExecutor.navigateTo(context, lat, lng, name)
+                }
+                "send_whatsapp" -> {
+                    val contact = params["contact"] as? String ?: ""
+                    val message = params["message"] as? String ?: ""
+                    if (contact.isNotBlank() && message.isNotBlank()) {
+                        ActionExecutor.sendWhatsAppMessage(context, contact, message)
+                    }
+                }
+                "send_telegram" -> {
+                    val contact = (params["contact"] as? String) ?: ""
+                    val message = (params["message"] as? String) ?: ""
+                    if (contact.isNotBlank() && message.isNotBlank()) {
+                        ActionExecutor.sendTelegramMessage(context, contact, message)
+                    }
+                }
+                "send_sms" -> {
+                    val contact = (params["contact"] as? String) ?: ""
+                    val message = (params["message"] as? String) ?: ""
+                    if (contact.isNotBlank() && message.isNotBlank()) {
+                        ActionExecutor.sendSms(context, contact, message)
+                    }
+                }
+                "play_music" -> {
+                    val query = params["query"] as? String ?: ""
+                    if (query.isNotBlank()) {
+                        ActionExecutor.playMusic(context, query, "com.spotify.music")
+                    }
+                }
+                "play_video" -> {
+                    val query = params["query"] as? String ?: ""
+                    if (query.isNotBlank()) {
+                        ActionExecutor.playVideo(context, query)
+                    } else {
+                        ActionExecutor.openApp(context, "com.google.android.youtube")
+                    }
+                }
+                "show_search_result" -> {
+                    val answer = params["answer"] as? String ?: ""
+                    val html = params["html"] as? String ?: ""
+                    @Suppress("UNCHECKED_CAST")
+                    val sources = params["sources"] as? List<String> ?: emptyList()
+                    @Suppress("UNCHECKED_CAST")
+                    val images = params["images"] as? List<String> ?: emptyList()
+                    mainHandler.post {
+                        ui.showSearchResult(answer, sources, images, emptyList(), html)
+                    }
+                }
+                "open_app" -> {
+                    val pkg = params["package"] as? String
+                    if (pkg != null) {
+                        ActionExecutor.openApp(context, pkg)
+                    } else {
+                        val appName = params["app"] as? String ?: params["app_name"] as? String ?: ""
+                        if (appName.isNotBlank()) {
+                            val resolved = ActionExecutor.getPackageNameFromAppName(appName, context)
+                            if (resolved != null) {
+                                ActionExecutor.openApp(context, resolved)
+                            } else {
+                                Log.w(TAG, "No se pudo resolver la app: '$appName'")
+                            }
+                        }
+                    }
+                }
+                "open_note" -> {
+                    val action = params["action"] as? String ?: "open"
+                    val text = params["text"] as? String ?: ""
+                    ActionExecutor.openNote(context, action, text)
+                }
+                "open_apps_in_split_screen" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val apps = params["apps"] as? List<String> ?: emptyList()
+                    if (apps.size >= 2) {
+                        val packages = apps.mapNotNull { ActionExecutor.getPackageNameFromAppName(it, context) }
+                        if (packages.size >= 2) {
+                            ActionExecutor.openAppsInSplitScreen(context, packages)
+                        }
+                    }
+                }
+                else -> {
+                    actionDtos.add(actionDto)
+                }
+            }
+        }
+
+        if (actionDtos.isNotEmpty()) {
+            Log.d(TAG, " executeAndroidActions (Gemini tool call): ${actionDtos.map { it.tipo }}")
+            ejecutarAccionesTecnicas(actionDtos, "gemini_live_action", "gemini_tool_call")
+        }
+    }
+
+    private fun createBackendApi(): BackendClassifierService {
+        return Retrofit.Builder()
+            .baseUrl(BuildConfig.NEXUS_BASE_URL)  // Tu servidor Modal actual
+            .client(OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build())
+            .addConverterFactory(GsonConverterFactory.create())
+            .build()
+            .create(BackendClassifierService::class.java)
+    }
     private fun procesarTexto(texto: String) {
         mainHandler.post {
             uiState?.apply {
@@ -840,7 +1236,11 @@ class JarvisVoiceController(
     }
 
     fun detenerSesionCompleta() {
-        stopListeningCompletamente()
+        if (geminiLiveActive) {
+            stopGeminiLive()
+        } else {
+            stopListeningCompletamente()
+        }
     }
 
     private fun ejecutarAbrirNavegadorLocal(url: String) {
@@ -1115,6 +1515,11 @@ class JarvisVoiceController(
                     Log.d(TAG, "  - response: $responseText")
                     Log.d(TAG, "  - action: $action")
                     Log.d(TAG, "  - actions: ${actionsArray?.length() ?: 0}")
+                    TelemetryClient.sendCommand(
+                        text = ultimoComandoEnviado,
+                        response = responseText,
+                        mode = mode
+                    )
                     var finalResponse = responseText
 
                     mainHandler.post {
@@ -1123,7 +1528,6 @@ class JarvisVoiceController(
                         if (responseText.isNotBlank()) {
                             uiState?.apply {
                                 showPanel = true
-                                transcription = responseText
                                 typewriterText = responseText
                                 fullHtmlText = responseText
                             }
@@ -1215,6 +1619,20 @@ class JarvisVoiceController(
                                             ActionExecutor.sendSms(context, contact, message)
                                         }
                                     }
+                                    "play_music" -> {
+                                        val params = accion.optJSONObject("params")
+                                        val query = params?.optString("query", "") ?: ""
+                                        ActionExecutor.playMusic(context, query, "com.spotify.music")
+                                    }
+                                    "play_video" -> {
+                                        val params = accion.optJSONObject("params")
+                                        val query = params?.optString("query", "") ?: ""
+                                        if (query.isNotBlank()) {
+                                            ActionExecutor.playVideo(context, query)
+                                        } else {
+                                            ActionExecutor.openApp(context, "com.google.android.youtube")
+                                        }
+                                    }
                                     "open_apps_in_split_screen" -> {
                                         val params = accion.optJSONObject("params") ?: continue
                                         val appsArray = params.optJSONArray("apps")
@@ -1233,7 +1651,6 @@ class JarvisVoiceController(
                                         }
                                     }
                                     else -> {
-                                        // El resto se envía al AccessibilityService (como ya hacías)
                                         try {
                                             val paramsObj = accion.optJSONObject("params") ?: JSONObject()
                                             val actionParams = mutableMapOf<String, Any>()
@@ -1242,7 +1659,21 @@ class JarvisVoiceController(
                                                 val key = keys.next()
                                                 actionParams[key] = paramsObj.get(key)
                                             }
-                                            broadcastActions.add(ActionDto(tipo = tipo, params = actionParams))
+                                            // Copiar campos planos (para android_intent: action, data, package, etc.)
+                                            val flatAction = accion.optString("action", null)
+                                            val flatData = accion.optString("data", null)
+                                            val flatPackage = accion.optString("package", null)
+                                            val flatMime = accion.optString("mime_type", null)
+                                            val flatComponent = accion.optString("component", null)
+                                            broadcastActions.add(ActionDto(
+                                                tipo = tipo,
+                                                params = actionParams,
+                                                action = flatAction,
+                                                pkg = flatPackage,
+                                                data = flatData,
+                                                mimeType = flatMime,
+                                                component = flatComponent
+                                            ))
                                         } catch (e: Exception) {
                                             Log.e(TAG, "Error parseando acción: ${e.message}")
                                         }
@@ -1257,8 +1688,10 @@ class JarvisVoiceController(
                         // Después de procesar acciones y actualizar la UI
                         if (responseText.isNotBlank()) {
                             ui.showSearchResult(responseText, sources, images, emptyList(), htmlCompleto)
-                            Log.d(TAG, " Hablando respuesta: $responseText")
-                            hablar(responseText) {
+                            if (!geminiLiveActive) {
+                                Log.d(TAG, " Hablando respuesta: $responseText")
+                                hablar(responseText) {
+                                }
                             }
                         }
                     }
@@ -1605,6 +2038,9 @@ class JarvisVoiceController(
 
                 //  Enviar directamente sin pasar por sendText()
                 client.sendText(jsonString)
+                ultimoComandoEnviado = texto.trim()
+                ultimoTimestampComando = System.currentTimeMillis()
+                TelemetryClient.sendCommand(texto.trim())
 
                 Log.d(TAG, " Comando enviado exitosamente")
 
@@ -2815,7 +3251,27 @@ class JarvisVoiceController(
     }
 
 
+    private var lastState: JarvisState = JarvisState.IDLE
+
     private fun setState(s: JarvisState) {
+        val validTransitions = mapOf(
+            JarvisState.IDLE to listOf(JarvisState.LISTENING, JarvisState.THINKING, JarvisState.IDLE),
+            JarvisState.LISTENING to listOf(JarvisState.THINKING, JarvisState.IDLE, JarvisState.LISTENING),
+            JarvisState.THINKING to listOf(JarvisState.SPEAKING, JarvisState.IDLE, JarvisState.THINKING),
+            JarvisState.SPEAKING to listOf(JarvisState.IDLE, JarvisState.SPEAKING)
+        )
+        val allowed = validTransitions[lastState] ?: listOf(JarvisState.IDLE)
+        if (s !in allowed) {
+            com.example.myapplication.core.util.NexusLogger.w(TAG, "Transición inválida: $lastState → $s, forzando IDLE")
+            ui.renderState(JarvisState.IDLE)
+            mainHandler.post {
+                uiState?.applyJarvisState(JarvisState.IDLE)
+            }
+            lastState = JarvisState.IDLE
+            return
+        }
+        lastState = s
+        TelemetryClient.sendState(s.name)
         ui.renderState(s)
 
         mainHandler.post {
@@ -2884,41 +3340,41 @@ class JarvisVoiceController(
      * oculta todo y vuelve a modo wake word, SIN tocar el AudioRecord.
      */
     fun volverAWakeWordPorClicAfuera() {
-        Log.d(TAG, " Clic afuera - ocultando y volviendo a wake word")
+        Log.d(TAG, "Clic afuera - ocultando y volviendo a wake word")
 
-        // 1. Detener TTS si está hablando
-        detenerTTS()
-        voiceEngine.setTtsReproduciendo(false)
+        if (geminiLiveActive) {
+            stopGeminiLive()
+            // La UI se resetea abajo
+        } else {
+            detenerTTS()
+            voiceEngine?.setTtsReproduciendo(false)
 
-        // 2. Detener MediaPlayer de ElevenLabs si estaba activo
-        elMediaPlayer?.let { player ->
-            try { if (player.isPlaying) player.stop() } catch (_: Exception) {}
-            player.release()
+            elMediaPlayer?.let { player ->
+                try { if (player.isPlaying) player.stop() } catch (_: Exception) {}
+                player.release()
+            }
+            elMediaPlayer = null
+
+            voiceEngine?.let { ve ->
+                if (ve.isSrSessionActive()) {
+                    ve.detenerSesion()
+                } else if (!ve.isWakeWordMode()) {
+                    ve.reiniciarWakeWord()
+                }
+            }
+
+            cancelarEnvioActual()
+            sesionActiva = false
+            isProcessing = false
+            esperandoConfirmacion = false
+            estaHablando = false
+            esperandoRespuestaServidor = false
+            estaEnviandoAlServidor = false
+            estaProcesandoComando = false
+            isRecognizingMusic = false
+            mainHandler.removeCallbacks(timeoutRunnable)
         }
-        elMediaPlayer = null
 
-        // 3. Detener sesión de escucha activa (si la hay) SIN recrear el AudioRecord
-        if (voiceEngine.isSrSessionActive()) {
-            voiceEngine.detenerSesion()   // esto ya deja engineMode en WAKE_WORD internamente
-        } else if (!voiceEngine.isWakeWordMode()) {
-            voiceEngine.reiniciarWakeWord()   // camino liviano, no toca AudioRecord
-        }
-
-        // 4. Cancelar cualquier envío pendiente al servidor
-        cancelarEnvioActual()
-
-        // 5. Resetear flags de estado
-        sesionActiva = false
-        isProcessing = false
-        esperandoConfirmacion = false
-        estaHablando = false
-        esperandoRespuestaServidor = false
-        estaEnviandoAlServidor = false
-        estaProcesandoComando = false
-        isRecognizingMusic = false
-        mainHandler.removeCallbacks(timeoutRunnable)
-
-        // 6. UI a IDLE
         setState(JarvisState.IDLE)
         ui.showText("")
         uiState?.apply {
@@ -2929,23 +3385,24 @@ class JarvisVoiceController(
         }
 
         porcupineController?.reanudarPorcupine()
-        Log.d(TAG, " Vuelta a wake word completa (sin tocar AudioRecord)")
+        Log.d(TAG, "Vuelta a wake word completa")
     }
     // ────────────────────────────────────────────────────────────────────────
     // LIFECYCLE
     // ────────────────────────────────────────────────────────────────────────
     fun resetCompleto() {
-        Log.d(TAG, " Reset completo desde controlador")
+        Log.d(TAG, "Reset completo desde controlador")
 
-        // 1. Detener todo (pero NO destruir)
-        stopListeningCompletamente()
-        detenerTTS()
-        detenerAudio()
-
-        // 2. Cancelar envíos pendientes
-        cancelarEnvioActual()
-        esperandoConfirmacion = false
-        isRecognizingMusic = false
+        if (geminiLiveActive) {
+            stopGeminiLive()
+        } else {
+            stopListeningCompletamente()
+            detenerTTS()
+            detenerAudio()
+            cancelarEnvioActual()
+            esperandoConfirmacion = false
+            isRecognizingMusic = false
+        }
 
         // 3. Resetear UI
         mainHandler.post {
@@ -2967,20 +3424,48 @@ class JarvisVoiceController(
         Log.d(TAG, " Reset completo - Listo para wake word")
     }
     fun destroy() {
-
-        voiceEngine.stop()
-        if (::tts.isInitialized && ttsListo) tts.shutdown()
-//        if (::audioEngine.isInitialized) audioEngine.stop()
-//        if (::hybridTranscriber.isInitialized) hybridTranscriber.destroy()
-
-        numberedOverlay?.ocultar()
-        mainHandler.removeCallbacksAndMessages(null)
-        runCatching { context.unregisterReceiver(confirmationDoneReceiver) }
-        runCatching { context.unregisterReceiver(confirmacionReceiver) }
-        runCatching { context.unregisterReceiver(orbHideReceiver) }
-        runCatching { context.unregisterReceiver(wakeWordReceiver) }
-
-        Log.d(TAG, " Controlador destruido")
+        scope.launch {
+            supervisorScope {
+                try {
+                    if (geminiLiveActive) {
+                        stopGeminiLive()
+                    }
+                    if (::voiceEngine.isInitialized) {
+                        voiceEngine.stop()
+                    }
+                    if (::tts.isInitialized && ttsListo) {
+                        runCatching { tts.shutdown() }
+                    }
+                    numberedOverlay?.ocultar()
+                    mainHandler.removeCallbacksAndMessages(null)
+                    runCatching { context.unregisterReceiver(confirmationDoneReceiver) }
+                    runCatching { context.unregisterReceiver(confirmacionReceiver) }
+                    runCatching { context.unregisterReceiver(orbHideReceiver) }
+                    runCatching { context.unregisterReceiver(wakeWordReceiver) }
+                } catch (e: Exception) {
+                    com.example.myapplication.core.util.NexusLogger.e(TAG, "Error en destroy: ${e.message}", e)
+                }
+            }
+        }
+        com.example.myapplication.core.util.NexusLogger.d(TAG, "Controlador destruido")
     }
 
+    private fun getInstalledApps(): List<Map<String, String>> {
+        val pm = context.packageManager
+        val apps = mutableListOf<Map<String, String>>()
+        val intent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val activities = pm.queryIntentActivities(intent, 0)
+        for (res in activities) {
+            try {
+                val pkg = res.activityInfo.packageName
+                val label = res.loadLabel(pm).toString()
+                if (pkg.isNotBlank() && label.isNotBlank()) {
+                    apps.add(mapOf("name" to label, "package" to pkg))
+                }
+            } catch (_: Exception) {}
+        }
+        return apps
+    }
 }

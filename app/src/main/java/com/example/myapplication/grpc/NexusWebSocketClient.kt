@@ -1,6 +1,7 @@
 package com.example.myapplication.grpc
 
 import android.os.Handler
+import com.example.myapplication.core.util.TelemetryClient
 import android.os.Looper
 import android.util.Log
 import kotlinx.coroutines.*
@@ -27,6 +28,7 @@ class NexusWebSocketClient(
     private var reconnectAttempts = 0
     private val MAX_RECONNECT_ATTEMPTS = 5
     private val RECONNECT_DELAY_MS = 2000L
+    private val pendingMessages = java.util.concurrent.ConcurrentLinkedQueue<String>()
 
     var onEvent: ((String) -> Unit)? = null
     var onError: ((String) -> Unit)? = null
@@ -51,6 +53,7 @@ class NexusWebSocketClient(
                     .readTimeout(0, TimeUnit.MILLISECONDS)
                     .writeTimeout(10, TimeUnit.SECONDS)
                     .connectTimeout(10, TimeUnit.SECONDS)
+                    .pingInterval(15, TimeUnit.SECONDS)
                     .build()
 
                 val request = Request.Builder()
@@ -62,12 +65,14 @@ class NexusWebSocketClient(
                 webSocket = client?.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
                         isConnected = true
-                        reconnectAttempts = 0  //  Resetear contador al conectar exitosamente
+                        reconnectAttempts = 0
                         Log.d(TAG, " Conexión WebSocket establecida. SessionID: $sessionId")
+                        TelemetryClient.sendPeripheral("WebSocket", "connected")
 
-                        //  Usar mainHandler para asegurar ejecución en hilo principal
-                        mainHandler.post {
-                            onConnected?.invoke()
+                        mainHandler.post { onConnected?.invoke() }
+                        //  reenviar lo que quedó pendiente
+                        while (pendingMessages.isNotEmpty()) {
+                            pendingMessages.poll()?.let { msg -> webSocket.send(msg) }
                         }
                     }
 
@@ -87,6 +92,7 @@ class NexusWebSocketClient(
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                         Log.e(TAG, " Error en el canal WebSocket: ${t.message}", t)
                         isConnected = false
+                        TelemetryClient.sendPeripheral("WebSocket", "disconnected")
 
                         mainHandler.post {
                             onError?.invoke("Error de conexión: ${t.message}")
@@ -102,6 +108,7 @@ class NexusWebSocketClient(
                     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                         Log.d(TAG, " WebSocket cerrado. Código: $code, Razón: $reason")
                         isConnected = false
+                        TelemetryClient.sendPeripheral("WebSocket", "disconnected")
 
                         mainHandler.post {
                             onDisconnected?.invoke()
@@ -193,8 +200,10 @@ class NexusWebSocketClient(
     }
 
     private suspend fun enviarTextoInterno(texto: String) {
-        if (webSocket == null) return
-
+        if (webSocket == null || !isConnected) {
+            pendingMessages.add(texto)   //  guardar para reenviar después
+            return
+        }
         try {
             val jsonString = if (texto.trim().startsWith("{")) {
                 texto

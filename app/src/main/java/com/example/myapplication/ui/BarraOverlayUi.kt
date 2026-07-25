@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -129,6 +130,11 @@ class JarvisOverlayUiState {
 
     var isRecognizingMusic by mutableStateOf(false)
     var musicRecognitionProgress by mutableStateOf(0f) // 0..1
+
+    var showCompactOrb by mutableStateOf(false)
+
+    var orbTargetScale by mutableFloatStateOf(1f)
+    var orbTargetOffsetY by mutableFloatStateOf(0f)
 }
 
 
@@ -601,27 +607,46 @@ fun JarvisOverlayContent(
     onPauseClick: () -> Unit,
     onBackgroundClick: () -> Unit,
     onOrbClick: () -> Unit,
-    onSendMessage: (String) -> Unit
+    onSendMessage: (String) -> Unit,
+    onPanelTouch: () -> Unit = {}
 ) {
     var inputText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
+    val isActive = uiState.jarvisState != JarvisState.IDLE
+
+    val orbExpansionProgress by animateFloatAsState(
+        targetValue = when {
+            uiState.jarvisState == JarvisState.IDLE -> 0f
+            uiState.jarvisState == JarvisState.THINKING -> 1f
+            uiState.jarvisState == JarvisState.LISTENING -> 0.6f
+            uiState.jarvisState == JarvisState.SPEAKING -> 0.4f
+            else -> 0f
+        },
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "orbExpansion"
+    )
+
     Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable(
-                onClick = {
-                    if (uiState.showConversation) {
-                        uiState.showConversation = false
-                    } else {
-                        onBackgroundClick()
-                    }
-                },
-                indication = null,
-                interactionSource = remember { MutableInteractionSource() }
-            ),
+        modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.BottomCenter
     ) {
+        // Capa de fondo transparente — solo captura clics fuera del panel y la barra
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(
+                    onClick = {
+                        if (uiState.showConversation) {
+                            uiState.showConversation = false
+                        } else {
+                            onBackgroundClick()
+                        }
+                    },
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() }
+                )
+        )
 
         // ─── PANTALLA DE CONVERSACIÓN ───
         AnimatedVisibility(
@@ -665,13 +690,58 @@ fun JarvisOverlayContent(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .wrapContentHeight()
-                .padding(bottom = 9.dp)
+                .padding(bottom = if (isActive) 200.dp else 9.dp)
                 .align(Alignment.BottomCenter)
         ) {
-            ResultsPanel(uiState = uiState)
+            ResultsPanel(uiState = uiState, onPanelTouch = onPanelTouch)
         }
 
-        // ─── BARRA PRINCIPAL UNIFICADA ───
+        // ─── ORBE INMERSIVO (capa expandida sobre la barra) ───
+        AnimatedVisibility(
+            visible = !uiState.showConversation && isActive,
+            enter = fadeIn(tween(400)),
+            exit = fadeOut(tween(400)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(200.dp)
+                    .padding(bottom = 100.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                val orbSize by animateDpAsState(
+                    targetValue = 35.dp + (orbExpansionProgress * 100).dp,
+                    animationSpec = tween(700, easing = FastOutSlowInEasing),
+                    label = "orbSize"
+                )
+                val orbOffsetY by animateDpAsState(
+                    targetValue = (orbExpansionProgress * (-100f)).dp,
+                    animationSpec = tween(700, easing = FastOutSlowInEasing),
+                    label = "orbOffset"
+                )
+                Box(
+                    modifier = Modifier
+                        .size(orbSize)
+                        .graphicsLayer {
+                            translationY = orbOffsetY.toPx()
+                        }
+                ) {
+                    JarvisOrb(
+                        modifier = Modifier.fillMaxSize(),
+                        energy = barState.energy * (1f + orbExpansionProgress * 0.5f),
+                        maxRings = (3 + (orbExpansionProgress * 3).toInt()).coerceAtMost(6),
+                        expansionProgress = orbExpansionProgress,
+                        showLightCore = true,
+                        showParticles = true
+                    )
+                }
+            }
+        }
+
+        // ─── BARRA INFERIOR UNIFICADA ───
         UnifiedNexusBottomBar(
             uiState = uiState,
             barState = barState,
@@ -692,10 +762,9 @@ fun JarvisOverlayContent(
                     uiState.showPanel = true
                 }
             },
+            minimalMode = isActive,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 0.dp)
-                .align(Alignment.BottomCenter)
         )
     }
 }
@@ -712,17 +781,18 @@ fun UnifiedNexusBottomBar(
     onOrbClick: () -> Unit,
     onSendClick: () -> Unit,
     onConversationToggle: () -> Unit,
+    minimalMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isConversationMode = uiState.showConversation
 
-    val barHeight         = 100.dp
+    val barHeight         = if (minimalMode) 80.dp else 100.dp
     val orbSize           = 40.dp
     val campoAltura       = 60.dp
-    val iconSize          = 26.dp
+    val iconSize          = if (minimalMode) 22.dp else 26.dp
     val paddingHorizontal = 20.dp
     val borderRadius      = 50.dp
-    val spacingEntreItems = 15.dp
+    val spacingEntreItems = if (minimalMode) 10.dp else 15.dp
 
     Box(
         modifier = modifier
@@ -750,10 +820,16 @@ fun UnifiedNexusBottomBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacingEntreItems)
         ) {
-            // Orbe
+            // Orbe (se atenúa en modo inmersivo)
+            val orbAlpha by animateFloatAsState(
+                targetValue = if (minimalMode) 0.3f else 1f,
+                animationSpec = tween(500),
+                label = "orbAlpha"
+            )
             Box(
                 modifier = Modifier
                     .size(orbSize)
+                    .graphicsLayer { alpha = orbAlpha }
                     .clickable(
                         indication = null,
                         interactionSource = remember { MutableInteractionSource() }
@@ -891,7 +967,7 @@ fun UnifiedNexusBottomBar(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     AnimatedVisibility(
-                        visible = uiState.showPause && uiState.jarvisState == JarvisState.SPEAKING
+                        visible = !minimalMode && uiState.showPause && uiState.jarvisState == JarvisState.SPEAKING
                     ) {
                         Box(
                             modifier = Modifier
@@ -910,7 +986,7 @@ fun UnifiedNexusBottomBar(
 
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(if (minimalMode) 40.dp else 46.dp)
                             .clickable {
                                 if (uiState.jarvisState == JarvisState.LISTENING) {
                                     onPauseClick()
@@ -922,41 +998,43 @@ fun UnifiedNexusBottomBar(
                     ) {
                         when (uiState.jarvisState) {
                             JarvisState.LISTENING -> MicWaveListening(
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(if (minimalMode) 32.dp else 38.dp),
                                 energy = barState.energy
                             )
                             JarvisState.SPEAKING -> VoiceWaveCompose(
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(if (minimalMode) 32.dp else 38.dp)
                             )
                             else -> Icon(
                                 Icons.Default.Mic,
                                 contentDescription = "Micrófono",
                                 tint = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(if (minimalMode) 22.dp else 26.dp)
                             )
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(
-                                color = if (isConversationMode) {
-                                    Color(0xFF6C3CE1).copy(alpha = 0.3f)
-                                } else {
-                                    Color.White.copy(alpha = 0.1f)
-                                }
+                    AnimatedVisibility(visible = !minimalMode) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    color = if (isConversationMode) {
+                                        Color(0xFF6C3CE1).copy(alpha = 0.3f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.1f)
+                                    }
+                                )
+                                .clickable { onConversationToggle() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isConversationMode) Icons.Default.Chat else Icons.Default.ChatBubbleOutline,
+                                contentDescription = "Conversación",
+                                tint = if (isConversationMode) Color(0xFF4DEEE9) else Color.White.copy(alpha = 0.7f),
+                                modifier = Modifier.size(24.dp)
                             )
-                            .clickable { onConversationToggle() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = if (isConversationMode) Icons.Default.Chat else Icons.Default.ChatBubbleOutline,
-                            contentDescription = "Conversación",
-                            tint = if (isConversationMode) Color(0xFF4DEEE9) else Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp)
-                        )
+                        }
                     }
                 }
             }
@@ -1369,7 +1447,7 @@ private fun IconButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
 
 // ─── PANEL DE RESULTADOS ──────────────────────────────────────────────────
 @Composable
-fun ResultsPanel(uiState: JarvisOverlayUiState) {
+fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
     val context = LocalContext.current
 
     var feedback by remember(uiState.fullHtmlText) { mutableStateOf<Boolean?>(null) }
@@ -1380,7 +1458,12 @@ fun ResultsPanel(uiState: JarvisOverlayUiState) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .wrapContentHeight(),
+            .wrapContentHeight()
+            .clickable(
+                onClick = onPanelTouch,
+                indication = null,
+                interactionSource = remember { MutableInteractionSource() }
+            ),
         color = Color(0xFF131315),
         shape = RoundedCornerShape(
             topStart = 28.dp,
@@ -1640,6 +1723,9 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             barColors = BarColorMode.LISTENING
             showPanel = false
             serverProcessing = false
+            showCompactOrb = false
+            orbTargetScale = 2.5f
+            orbTargetOffsetY = -80f
         }
         JarvisState.THINKING  -> {
             labelText = ""
@@ -1647,6 +1733,9 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showWave = false
             showPause = false
             barColors = BarColorMode.THINKING
+            showCompactOrb = false
+            orbTargetScale = 3.5f
+            orbTargetOffsetY = -140f
         }
         JarvisState.SPEAKING  -> {
             labelText = ""
@@ -1654,6 +1743,9 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showWave = true
             showPause = true
             barColors = BarColorMode.SPEAKING
+            showCompactOrb = false
+            orbTargetScale = 2.0f
+            orbTargetOffsetY = -60f
         }
 
         JarvisState.IDLE      -> {
@@ -1667,6 +1759,9 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showWhatsappPreview = false
             pendingWhatsappContact = ""
             pendingWhatsappMessage = ""
+            showCompactOrb = false
+            orbTargetScale = 1f
+            orbTargetOffsetY = 0f
         }
     }
 }

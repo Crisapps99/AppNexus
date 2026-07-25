@@ -2,9 +2,10 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
-    id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.kotlin.compose)
     id("com.google.protobuf") version "0.9.4"
     kotlin("kapt")
+    id("com.google.gms.google-services") version "4.5.0"
 }
 
 android {
@@ -46,13 +47,13 @@ android {
 
         // ─── 2. BUILD CONFIG FIELDS (TODOS DESDE apikeys.properties) ───
         buildConfigField("String", "GEMINI_API_KEY", "\"${getApiKey("GEMINI_API_KEY")}\"")
-        buildConfigField("String", "YOUTUBE_API_KEY", "\"${getApiKey("YOUTUBE_API_KEY", "AIzaSyBeZ8o6YTLkR_x4QJYXw9SAxiFL2xoL6zA")}\"")
-        buildConfigField("String", "TAVILY_API_KEY", "\"${getApiKey("TAVILY_API_KEY", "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")}\"")
-        buildConfigField("String", "ELEVENLABS_API_KEY", "\"${getApiKey("ELEVENLABS_API_KEY", "9dcae6842f3e53c4f885e4dcf30bf5635e8284c41df98d93f8b432b5f4383e90")}\"")
-        buildConfigField("String", "ACRCLOUD_ACCESS_KEY", "\"${getApiKey("ACRCLOUD_ACCESS_KEY", "1d2662be97a95de33ae5a111a6a895ff")}\"")
-        buildConfigField("String", "ACRCLOUD_ACCESS_SECRET", "\"${getApiKey("ACRCLOUD_ACCESS_SECRET", "BFf6SmDETpRrJck7Gw75HUAQTuT2bUhWF4rUkRjM")}\"")
-        buildConfigField("String", "NEXUS_BASE_URL", "\"${getApiKey("NEXUS_BASE_URL", "https://mausand2499--jarvoice-nexus-api-nexusserver-serve-dev.modal.run")}\"")
-        buildConfigField("String", "NEXUS_WS_HOST", "\"${getApiKey("NEXUS_WS_HOST", "mausand2499--jarvoice-nexus-api-fastapi-server-dev.modal.run")}\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"${getApiKey("YOUTUBE_API_KEY")}\"")
+        buildConfigField("String", "TAVILY_API_KEY", "\"${getApiKey("TAVILY_API_KEY")}\"")
+        buildConfigField("String", "ELEVENLABS_API_KEY", "\"${getApiKey("ELEVENLABS_API_KEY")}\"")
+        buildConfigField("String", "ACRCLOUD_ACCESS_KEY", "\"${getApiKey("ACRCLOUD_ACCESS_KEY")}\"")
+        buildConfigField("String", "ACRCLOUD_ACCESS_SECRET", "\"${getApiKey("ACRCLOUD_ACCESS_SECRET")}\"")
+        buildConfigField("String", "NEXUS_BASE_URL", "\"${getApiKey("NEXUS_BASE_URL")}\"")
+        buildConfigField("String", "NEXUS_WS_HOST", "\"${getApiKey("NEXUS_WS_HOST")}\"")
 
         multiDexEnabled = true
     }
@@ -105,8 +106,21 @@ android {
 }
 
 dependencies {
+    implementation("com.google.firebase:firebase-appcheck-debug:17.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Firebase AI Logic (incluye Gemini Live)
+    // Firebase BOM (para versiones consistentes)
+    implementation(platform("com.google.firebase:firebase-bom:34.16.0"))
+    implementation("com.google.firebase:firebase-analytics")
+    implementation("com.google.firebase:firebase-ai")
+    implementation("com.google.firebase:firebase-auth")
+    // Opcional: Para manejo de permisos
+    implementation("androidx.activity:activity-ktx:1.9.3")
+
     // Room Database
-    val roomVersion = "2.6.1" //
+    val roomVersion = "2.8.4" //
     implementation("androidx.room:room-runtime:$roomVersion")
     kapt("androidx.room:room-compiler:$roomVersion") // Ya no dará error gracias al plugin kapt
     implementation("androidx.room:room-ktx:$roomVersion")
@@ -135,8 +149,6 @@ dependencies {
         exclude(group = "io.grpc", module = "grpc-netty-shaded")
     }
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
     implementation("com.google.android.gms:play-services-location:21.0.1")
 
     val composeBom = platform("androidx.compose:compose-bom:2024.05.00")

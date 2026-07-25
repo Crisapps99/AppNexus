@@ -19,7 +19,8 @@ import com.google.gson.Gson
 object LocalCommandRouter {
 
     private const val TAG = "LOCAL_ROUTER"
-
+    // ── Variación de respuestas ──────────────────────────────────────────────
+    private fun pick(vararg opciones: String): String = opciones.random()
     data class RouteResult(
         val actions: List<ActionDto>,
         val responseText: String,   // Texto que Nexus habla en voz alta
@@ -65,11 +66,14 @@ object LocalCommandRouter {
             ?: tryBluetooth(t)
             ?: tryFlashlight(t)
             ?: tryGlobalAction(t)
+            ?: tryMediaControl(t)
             ?: tryOpenApp(t)
             ?: trySetAlarm(t)
             ?: trySearchWeb(t)
             ?: tryNavigate(t)
+            ?: tryPlayVideo(t)
             ?: tryPlayMusic(t)
+            ?: tryOpenNotes(t)
             ?: tryScreenshot(t)
     }
 
@@ -93,7 +97,7 @@ object LocalCommandRouter {
         if (anyOf(t, "silencia", "silencio", "mute", "muda", "sin sonido")) {
             return RouteResult(
                 actions = listOf(ActionDto("adjust_volume", mapOf("direction" to "down", "percent" to 0))),
-                responseText = "Silenciando"
+                responseText = pick("Silenciando", "Dejo todo en silencio", "Mudo el sonido", "Sin volumen, listo")
             )
         }
 
@@ -105,7 +109,7 @@ object LocalCommandRouter {
             val dir = if (pct >= 50) "up" else "down"
             return RouteResult(
                 actions = listOf(ActionDto("adjust_volume", mapOf("direction" to dir, "percent" to pct))),
-                responseText = "Volumen al $pct por ciento"
+                responseText = pick("Volumen al $pct por ciento", "Dejo el volumen en $pct por ciento", "Ajustado a $pct por ciento", "Listo, $pct por ciento de volumen")
             )
         }
 
@@ -117,11 +121,11 @@ object LocalCommandRouter {
         return when {
             isUp -> RouteResult(
                 actions = listOf(ActionDto("adjust_volume", mapOf("direction" to "up", "steps" to 3))),
-                responseText = "Subiendo el volumen"
+                responseText = pick("Subiendo el volumen", "Aumentando el volumen", "Le subo un poco", "Más volumen, ahí va")
             )
             isDown -> RouteResult(
                 actions = listOf(ActionDto("adjust_volume", mapOf("direction" to "down", "steps" to 3))),
-                responseText = "Bajando el volumen"
+                responseText = pick("Bajando el volumen", "Reduciendo el volumen", "Le bajo un poco", "Menos volumen, listo")
             )
             else -> null
         }
@@ -139,7 +143,7 @@ object LocalCommandRouter {
             val dir = if (pct >= 50) "up" else "down"
             return RouteResult(
                 actions = listOf(ActionDto("adjust_brightness", mapOf("direction" to dir, "percent" to pct))),
-                responseText = "Brillo al $pct por ciento"
+                responseText = pick("Brillo al $pct por ciento", "Ajusto el brillo a $pct por ciento", "Pantalla al $pct por ciento", "Listo, $pct por ciento de brillo")
             )
         }
 
@@ -149,11 +153,11 @@ object LocalCommandRouter {
         return when {
             isUp -> RouteResult(
                 actions = listOf(ActionDto("adjust_brightness", mapOf("direction" to "up", "steps" to 3))),
-                responseText = "Subiendo el brillo"
+                responseText = pick("Subiendo el brillo", "Aumentando el brillo", "Más brillo en pantalla", "Aclarando la pantalla")
             )
             isDown -> RouteResult(
                 actions = listOf(ActionDto("adjust_brightness", mapOf("direction" to "down", "steps" to 3))),
-                responseText = "Bajando el brillo"
+                responseText = pick("Bajando el brillo", "Reduciendo el brillo", "Menos brillo en pantalla", "Oscureciendo un poco")
             )
             else -> null
         }
@@ -217,7 +221,7 @@ object LocalCommandRouter {
             anyOf(t, "apaga", "apagar", "desactiva", "off") -> "off"
             else -> "on"
         }
-        val resp = if (state == "on") "Linterna encendida" else "Linterna apagada"
+        val resp = if (state == "on") pick("Linterna encendida", "Prendí la linterna", "Ya tienes luz", "Linterna activada")  else pick("Linterna apagada", "Apagué la linterna", "Sin linterna", "Linterna desactivada")
         return RouteResult(
             actions = listOf(ActionDto("toggle_flashlight", mapOf("state" to state))),
             responseText = resp
@@ -229,27 +233,60 @@ object LocalCommandRouter {
         return when {
             anyOf(t, "volver", "atras", "regresa", "back") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "back"))),
-                responseText = "Volviendo"
+                responseText = pick("Volviendo", "Regresando", "Listo, atras", "Retrocediendo")
             )
-            anyOf(t, "inicio", "home", "pantalla principal", "ir a inicio") -> RouteResult(
+            anyOf(t, "inicio", "home", "pantalla principal", "ir a inicio","ve al inicio","anda al inicio", "cierra todo","sale de todo","quita todo") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "home"))),
-                responseText = "Yendo al inicio"
+                responseText = pick("Yendo al inicio", "Volviendo al inicio", "De vuelta a inicio", "Regresando a la pantalla principal","cerrando todo")
             )
             anyOf(t, "notificaciones", "panel de notificaciones", "barra de notificaciones") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "notifications"))),
-                responseText = "Abriendo notificaciones"
+                responseText = pick("Abriendo notificaciones", "Mostrando notificaciones", "Panel de notificaciones abierto", "Aquí están tus notificaciones")
             )
             anyOf(t, "recientes", "apps recientes", "multitarea") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "recents"))),
-                responseText = "Abriendo apps recientes"
+                responseText = pick("Abriendo apps recientes", "Mostrando apps recientes", "Aquí están tus apps recientes", "Vista de multitarea abierta")
             )
             anyOf(t, "captura de pantalla", "screenshot", "captura pantalla", "tomar captura") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "screenshot"))),
-                responseText = "Tomando captura"
+                responseText = pick("Tomando captura", "Capturando pantalla", "Foto de pantalla lista", "Ya guardé la captura")
             )
             anyOf(t, "bloquea pantalla", "bloquear pantalla", "bloquear el telefono", "bloquear movil") -> RouteResult(
                 actions = listOf(ActionDto("global_action", mapOf("action" to "lock"))),
-                responseText = "Bloqueando pantalla"
+                responseText = pick("Bloqueando pantalla", "Bloqueo el teléfono", "Pantalla bloqueada", "Listo, bloqueado")
+            )
+            else -> null
+        }
+    }
+
+    // ── Control multimedia ─────────────────────────────────────────────────────
+    private fun tryMediaControl(t: String): RouteResult? {
+        // Excluir si hay palabras que indican contenido multimedia específico
+        val tieneMusicaOVideo = anyOf(t, "musica", "cancion", "canciones", "tema", "temas",
+                "album", "albumes", "artista", "artistas", "video", "videos",
+                "spotify", "youtube", "netflix", "playlist", "lista")
+        val esSoloReproduce = anyOf(t, "reproduce", "play") && !tieneMusicaOVideo
+
+        return when {
+            anyOf(t, "pausa", "pausar", "pausa la musica", "pausa el video",
+                    "detener", "deten", "para", "parar") -> RouteResult(
+                actions = listOf(ActionDto("global_action", mapOf("action" to "media_play_pause"))),
+                responseText = pick("Pausado", "Listo, pausa", "Pausando la reproducción", "Hecho, en pausa")
+            )
+            anyOf(t, "siguiente", "siguiente cancion", "siguiente video", "saltar",
+                    "next", "skip", "adelante", "pasa a la siguiente") -> RouteResult(
+                actions = listOf(ActionDto("global_action", mapOf("action" to "media_next"))),
+                responseText = pick("Siguiente", "Pasando a la siguiente", "Saltando a la siguiente canción", "Listo, siguiente")
+            )
+            anyOf(t, "anterior", "anterior cancion", "anterior video", "previo",
+                    "prev", "back song", "regresa a la anterior") -> RouteResult(
+                actions = listOf(ActionDto("global_action", mapOf("action" to "media_previous"))),
+                responseText = pick("Anterior", "Regresando a la anterior", "Volviendo a la canción anterior", "Listo, atrás")
+            )
+            esSoloReproduce || anyOf(t, "reanuda", "reanudar", "continua", "continuar",
+                    "sigue", "seguir") -> RouteResult(
+                actions = listOf(ActionDto("global_action", mapOf("action" to "media_play_pause"))),
+                responseText = pick("Reanudando", "Continuando la reproducción", "De vuelta a la música", "Listo, reproduciendo")
             )
             else -> null
         }
@@ -262,7 +299,7 @@ object LocalCommandRouter {
     private fun tryOpenApp(t: String): RouteResult? {
         // Solo procesar si contiene palabras de apertura
         if (!anyOf(t, "abre", "abrir", "abrir la", "abrir el", "abre el", "abre la",
-                "pon", "poner", "lanza", "lanzar", "entra", "entrar", "ir a")) return null
+                "pon", "poner", "lanza", "lanzar", "entra", "entrar", "ir a", "anda a")) return null
 
         for ((keywords, pkg) in KNOWN_PACKAGES) {
             for (kw in keywords) {
@@ -270,7 +307,7 @@ object LocalCommandRouter {
                     val appName = keywords.first().replaceFirstChar { it.uppercase() }
                     return RouteResult(
                         actions = listOf(ActionDto("open_app", mapOf("package" to pkg))),
-                        responseText = "Abriendo $appName"
+                        responseText = pick("Abriendo $appName", "Abriendo $appName ahora", "Dame un segundo, abro $appName", "Ya casi, abriendo $appName", "ahorita voy a $appName")
                     )
                 }
             }
@@ -306,12 +343,14 @@ object LocalCommandRouter {
         val minStr = if (minute > 0) " y $minute" else ""
         return RouteResult(
             actions = listOf(ActionDto("set_alarm", mapOf("hour" to hour, "minute" to minute, "label" to label))),
-            responseText = "Alarma a las $hora12$minStr"
+            responseText = pick("Alarma a las $hora12$minStr", "Lista tu alarma para las $hora12$minStr", "Alarma puesta a las $hora12$minStr", "Te despierto a las $hora12$minStr")
         )
     }
 
     // ── Búsqueda web ─────────────────────────────────────────────────────────
     private fun trySearchWeb(t: String): RouteResult? {
+        // Si menciona YouTube, delegar a tryPlayVideo
+        if (anyOf(t, "youtube", "you tube")) return null
         val prefixes = listOf("busca en google", "busca en internet", "busca en la web",
             "buscar en google", "googlea", "busca", "buscar")
         for (prefix in prefixes) {
@@ -320,7 +359,7 @@ object LocalCommandRouter {
                 if (query.length < 2) return null
                 return RouteResult(
                     actions = listOf(ActionDto("search_web", mapOf("query" to query))),
-                    responseText = "Buscando $query"
+                    responseText = pick("Buscando $query", "Te busco $query", "Investigando sobre $query", "Un momento, busco $query")
                 )
             }
         }
@@ -337,26 +376,50 @@ object LocalCommandRouter {
                 if (dest.length < 2) return null
                 return RouteResult(
                     actions = listOf(ActionDto("navigate_to", mapOf("destination" to dest))),
-                    responseText = "Navegando a $dest"
+                    responseText = pick("Navegando a $dest", "Trazando ruta a $dest", "Vamos hacia $dest", "Calculando el camino a $dest")
                 )
             }
         }
         return null
     }
 
+    // ── Video (YouTube) ────────────────────────────────────────────────────────
+    private fun tryPlayVideo(t: String): RouteResult? {
+        if (!anyOf(t, "youtube", "you tube")) return null
+        if (!anyOf(t, "reproduce", "reproducir", "pon", "play", "escuchar", "ver", "muestra",
+                "busca", "buscar", "video", "videos")) return null
+
+        val queryMatch = Regex("(?:reproduce|reproducir|pon|play|escuchar|ver|muestra|busca|buscar)\\s+(?:el\\s+)?(?:video\\s+de\\s+|la\\s+)?(.+?)(?:\\s+en\\s+youtube|\\s+en\\s+you\\s+tube|$)", RegexOption.IGNORE_CASE).find(t)
+        val query = queryMatch?.groupValues?.get(1)?.trim() ?: ""
+
+        if (query.length > 2) {
+            return RouteResult(
+                actions = listOf(ActionDto("play_video", mapOf("query" to query))),
+                responseText = pick("Buscando $query en YouTube", "Te pongo $query en YouTube", "Ahí va $query en YouTube", "Reproduciendo $query en YouTube")
+            )
+        }
+        // Si solo dijo "abre YouTube" sin query, abrir la app
+        return RouteResult(
+            actions = listOf(ActionDto("open_app", mapOf("package" to "com.google.android.youtube"))),
+            responseText = pick("Abriendo YouTube", "YouTube abierto", "Listo, YouTube")
+        )
+    }
+
     // ── Música ────────────────────────────────────────────────────────────────
     private fun tryPlayMusic(t: String): RouteResult? {
+        // Si menciona YouTube, delegar a tryPlayVideo
+        if (anyOf(t, "youtube", "you tube")) return null
+
         if (!anyOf(t, "pon musica", "poner musica", "reproduce", "reproducir", "play",
                 "escuchar", "pon una", "pon el", "pon la", "suena")) return null
         if (!anyOf(t, "musica", "cancion", "tema", "album", "artista", "play", "spotify",
                 "youtube music", "banda")) {
-            // Tal vez es "pon Shakira" sin decir "música"
             val queryMatch = Regex("(?:pon|reproduce|play)\\s+(.+)").find(t)
             if (queryMatch != null) {
                 val q = queryMatch.groupValues[1].trim()
                 if (q.length > 2) return RouteResult(
                     actions = listOf(ActionDto("play_music", mapOf("query" to q))),
-                    responseText = "Reproduciendo $q"
+                    responseText = pick("Reproduciendo $q", "Poniendo $q", "Ahí va $q", "Sonando: $q")
                 )
             }
             return null
@@ -365,7 +428,36 @@ object LocalCommandRouter {
         val query = queryMatch?.groupValues?.get(1)?.trim() ?: "música"
         return RouteResult(
             actions = listOf(ActionDto("play_music", mapOf("query" to query))),
-            responseText = "Reproduciendo $query"
+            responseText = pick("Reproduciendo $query", "Poniendo $query", "Ahí va $query", "Sonando: $query")
+        )
+    }
+
+    // ── Notas ──────────────────────────────────────────────────────────────────
+    private fun tryOpenNotes(t: String): RouteResult? {
+        if (!anyOf(t, "nota", "notas", "apunte", "apuntes", "bloc",
+                "anota", "anotar", "escribe", "escribir", "tomar nota",
+                "take note", "note", "notes")) return null
+        val modoEscritura = anyOf(t, "escribe", "escribir", "anota", "anotar", "crea", "crear",
+                "nueva", "nuevo", "nuevo apunte", "nuevo apunte", "nueva nota")
+
+        val textMatch = Regex("(?:escribe|escribir|anota|anotar|crea|crear)\\s+(?:una\\s+)?(?:nota|notas|apunte|apuntes)\\s+(.+)").find(t)
+        val texto = textMatch?.groupValues?.get(1)?.trim() ?: ""
+
+        val params = mutableMapOf<String, String>()
+        if (modoEscritura) {
+            params["action"] = "new"
+            if (texto.length > 2) {
+                params["text"] = texto
+            }
+            return RouteResult(
+                actions = listOf(ActionDto("open_note", params)),
+                responseText = pick("Abriendo notas", "Voy a escribir eso", "Listo, abriendo bloc de notas", "Nueva nota")
+            )
+        }
+        // Solo "abre notas"
+        return RouteResult(
+            actions = listOf(ActionDto("open_note", mapOf("action" to "open"))),
+            responseText = pick("Abriendo notas", "Aquí tienes tus notas", "Bloc de notas abierto")
         )
     }
 
