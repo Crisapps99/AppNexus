@@ -1,4 +1,3 @@
-// VoiceWaveCompose.kt
 package com.example.myapplication.ui
 
 import androidx.compose.animation.core.*
@@ -7,14 +6,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.example.myapplication.ui.theme.LocalNexusColors
 import kotlin.math.sin
 
 @Composable
-fun VoiceWaveCompose(   // ← SIN private
+fun VoiceWaveCompose(
     modifier: Modifier = Modifier,
     barCount: Int = 15
 ) {
+    val nexusColors = LocalNexusColors.current
     val infiniteTransition = rememberInfiniteTransition(label = "wave")
     val phase by infiniteTransition.animateFloat(
         initialValue = 0f,
@@ -36,7 +38,7 @@ fun VoiceWaveCompose(   // ← SIN private
             val barHeight = maxHeight * (0.15f + 0.75f * heightFactor)
 
             drawRoundRect(
-                color = Color(0xFF00DAF3).copy(
+                color = nexusColors.accentCyan.copy(
                     alpha = 0.5f + 0.4f * (1f - heightFactor)
                 ),
                 topLeft = Offset(x - barWidth * 0.3f, (size.height - barHeight) / 2),

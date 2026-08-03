@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import com.example.myapplication.ui.orbs.ThinkingOrbs
+import com.example.myapplication.ui.orbs.core.OrbState
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -51,6 +53,7 @@ import com.example.myapplication.activity.ActionExecutor
 import com.example.myapplication.core.voice.JarvisState
 import com.example.myapplication.data.ChatMessageEntity
 import com.example.myapplication.data.ChatRepository
+import com.example.myapplication.ui.theme.LocalNexusColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -72,16 +75,12 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.runtime.key
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.math.PI
 import kotlin.math.sin
 
-// ─── COLORES ─────────────────────────────────────────────────────────────
-private val ColorBgDark     = Color(0xFF1C1C1E)
-private val ColorTextMain   = Color(0xFFE8E8F0)
-private val ColorChipBg     = Color(0xFF2C2C3A)
-private val ColorChipBorder = Color(0xFF3A3A50)
-private val ColorCyanNexus  = Color(0xFF4DEEE9)
+// ─── COLORES (obtener del tema) ──────────────────────────────────────────
 
 // ─── MODELOS ──────────────────────────────────────────────────────────────
 enum class Sender { USER, ASSISTANT }
@@ -132,9 +131,6 @@ class JarvisOverlayUiState {
     var musicRecognitionProgress by mutableStateOf(0f) // 0..1
 
     var showCompactOrb by mutableStateOf(false)
-
-    var orbTargetScale by mutableFloatStateOf(1f)
-    var orbTargetOffsetY by mutableFloatStateOf(0f)
 }
 
 
@@ -153,6 +149,7 @@ data class ProcessingStep(
  */
 @Composable
 fun MusicRecognitionPanel(uiState: JarvisOverlayUiState) {
+    val nexusColors = LocalNexusColors.current
     val context = LocalContext.current
 
     if (uiState.isRecognizingMusic) {
@@ -168,25 +165,29 @@ fun MusicRecognitionPanel(uiState: JarvisOverlayUiState) {
                     .size(160.dp)
                     .padding(8.dp)
             ) {
-                JarvisOrb(
-                    modifier = Modifier.fillMaxSize(),
-                    energy = 0.7f + 0.3f * sin(uiState.musicRecognitionProgress * 2 * PI.toFloat()),
-                    maxRings = 4,
-                    showLightCore = true,
-                    showParticles = true
+//                JarvisOrb(
+//                    modifier = Modifier.fillMaxSize(),
+//                    energy = 0.7f + 0.3f * sin(uiState.musicRecognitionProgress * 2 * PI.toFloat()),
+//                    showLightCore = true,
+//                    showParticles = true
+//                )
+                ThinkingOrbs(
+                    state = OrbState.LISTENING,
+                    modifier = Modifier.fillMaxSize()
                 )
+
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "🎵 Escuchando...",
-                color = ColorCyanNexus,
+                color = nexusColors.accentCyan,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
                 progress = uiState.musicRecognitionProgress,
-                color = ColorCyanNexus,
+                color = nexusColors.accentCyan,
                 modifier = Modifier
                     .fillMaxWidth(0.8f)
                     .height(6.dp)
@@ -195,13 +196,13 @@ fun MusicRecognitionPanel(uiState: JarvisOverlayUiState) {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = "${(uiState.musicRecognitionProgress * 10).toInt()}s / 10s",
-                color = Color(0xFF94A3B8),
+                color = nexusColors.textSecondary,
                 fontSize = 13.sp
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = "Acerca el dispositivo a la fuente de sonido",
-                color = Color(0xFF94A3B8),
+                color = nexusColors.textSecondary,
                 fontSize = 14.sp,
                 textAlign = TextAlign.Center
             )
@@ -245,13 +246,14 @@ fun MusicResultCard(
     externalUrls: List<String>,
     onLinkClick: (String) -> Unit
 ) {
+    val nexusColors = LocalNexusColors.current
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 8.dp)
             .animateContentSize(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1E1E2E)),
+        colors = CardDefaults.cardColors(containerColor = nexusColors.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
     ) {
         Column(
@@ -262,7 +264,7 @@ fun MusicResultCard(
             // Título de la sección
             Text(
                 text = "🎵 Canción identificada",
-                color = ColorCyanNexus,
+                color = nexusColors.accentCyan,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -281,7 +283,7 @@ fun MusicResultCard(
                         modifier = Modifier
                             .size(100.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF2A2A3A)),
+                            .background(nexusColors.bubbleUser),
                         contentScale = ContentScale.Crop
                     )
                 } else {
@@ -289,13 +291,13 @@ fun MusicResultCard(
                         modifier = Modifier
                             .size(100.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF2A2A3A)),
+                            .background(nexusColors.bubbleUser),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Default.MusicNote,
                             contentDescription = "Música",
-                            tint = ColorCyanNexus,
+                            tint = nexusColors.accentCyan,
                             modifier = Modifier.size(48.dp)
                         )
                     }
@@ -317,14 +319,14 @@ fun MusicResultCard(
                     )
                     Text(
                         text = artist,
-                        color = Color(0xFF94A3B8),
+                        color = nexusColors.textSecondary,
                         fontSize = 16.sp,
                         maxLines = 1
                     )
                     if (album.isNotBlank()) {
                         Text(
                             text = "📀 $album",
-                            color = Color(0xFF6B7280),
+                            color = nexusColors.textTertiary,
                             fontSize = 14.sp,
                             maxLines = 1
                         )
@@ -332,7 +334,7 @@ fun MusicResultCard(
                     if (genre.isNotBlank()) {
                         Text(
                             text = "🎵 $genre",
-                            color = Color(0xFF6B7280),
+                            color = nexusColors.textTertiary,
                             fontSize = 14.sp
                         )
                     }
@@ -341,7 +343,7 @@ fun MusicResultCard(
                         val seconds = (durationMs % 60000) / 1000
                         Text(
                             text = "⏱️ $minutes:${String.format("%02d", seconds)}",
-                            color = Color(0xFF6B7280),
+                            color = nexusColors.textTertiary,
                             fontSize = 14.sp
                         )
                     }
@@ -352,12 +354,12 @@ fun MusicResultCard(
             if (externalUrls.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(16.dp))
                 Divider(
-                    color = Color(0xFF2A2A3A),
+                    color = nexusColors.bubbleUser,
                     modifier = Modifier.padding(vertical = 4.dp)
                 )
                 Text(
                     text = "▶️ Escuchar en:",
-                    color = Color(0xFF94A3B8),
+                    color = nexusColors.textSecondary,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                     modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)
@@ -374,7 +376,7 @@ fun MusicResultCard(
                             url.contains("youtube") -> Triple("YouTube", "🔴", Color(0xFFFF0000))
                             url.contains("apple") -> Triple("Apple Music", "🔵", Color(0xFFFA243C))
                             url.contains("deezer") -> Triple("Deezer", "🟣", Color(0xFFA238FF))
-                            else -> Triple("Abrir", "🔗", Color(0xFF4DEEE9))
+                            else -> Triple("Abrir", "🔗", nexusColors.accentCyan)
                         }
                         Button(
                             onClick = { onLinkClick(url) },
@@ -406,10 +408,11 @@ fun MusicResultCard(
 // ─── PROCESAMIENTO DE PASOS ───────────────────────────────────────────────
 @Composable
 fun ProcessingStepsList(steps: List<ProcessingStep>) {
-    val colorDone    = Color(0xFF1DE0A0)
-    val colorActive  = Color(0xFF4DEEE9)
-    val colorPending = Color(0xFF2C2C3A)
-    val colorLine    = Color(0xFF2C2C3A)
+    val nexusColors = LocalNexusColors.current
+    val colorDone    = nexusColors.success
+    val colorActive  = nexusColors.accentCyan
+    val colorPending = nexusColors.chipBg
+    val colorLine    = nexusColors.chipBg
 
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 20.dp)) {
         Text(
@@ -470,9 +473,9 @@ fun ProcessingStepsList(steps: List<ProcessingStep>) {
                     Text(
                         text       = step.text,
                         color      = when (step.status) {
-                            StepStatus.DONE    -> Color(0xFF6B7280)
-                            StepStatus.ACTIVE  -> Color(0xFFE8E8F0)
-                            StepStatus.PENDING -> Color(0xFF3A3A50)
+                            StepStatus.DONE    -> nexusColors.textTertiary
+                            StepStatus.ACTIVE  -> nexusColors.textPrimary
+                            StepStatus.PENDING -> nexusColors.bubbleAssistant
                         },
                         fontSize   = 13.sp,
                         fontWeight = if (step.status == StepStatus.ACTIVE) FontWeight.Medium else FontWeight.Normal,
@@ -491,13 +494,14 @@ private fun StepDot(
     colorActive: Color,
     colorPending: Color
 ) {
+    val nexusColors = LocalNexusColors.current
     when (status) {
         StepStatus.DONE -> {
             Box(
                 modifier         = Modifier.size(14.dp).clip(CircleShape).background(colorDone),
                 contentAlignment = Alignment.Center
             ) {
-                Text("✓", fontSize = 8.sp, color = Color(0xFF131618), fontWeight = FontWeight.Bold)
+                Text("✓", fontSize = 8.sp, color = nexusColors.background, fontWeight = FontWeight.Bold)
             }
         }
         StepStatus.ACTIVE -> {
@@ -520,7 +524,7 @@ private fun StepDot(
             ) {
                 Box(
                     modifier = Modifier.size(5.dp).clip(CircleShape)
-                        .background(Color(0xFF131618).copy(alpha = alpha))
+                        .background(nexusColors.background.copy(alpha = alpha))
                 )
             }
         }
@@ -602,7 +606,7 @@ fun TranscripcionAnimada(
 fun JarvisOverlayContent(
     uiState: JarvisOverlayUiState,
     barState: ListeningBarState,
-    chatRepository: ChatRepository,
+    chatRepository: ChatRepository? = null,
     onMicClick: () -> Unit,
     onPauseClick: () -> Unit,
     onBackgroundClick: () -> Unit,
@@ -610,6 +614,7 @@ fun JarvisOverlayContent(
     onSendMessage: (String) -> Unit,
     onPanelTouch: () -> Unit = {}
 ) {
+    val nexusColors = LocalNexusColors.current
     var inputText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
@@ -625,6 +630,13 @@ fun JarvisOverlayContent(
         },
         animationSpec = tween(700, easing = FastOutSlowInEasing),
         label = "orbExpansion"
+    )
+
+    // Barra se desliza a la derecha en modo compacto (escribir/enviar), solo queda el orbe pequeño
+    val compactProgress by animateFloatAsState(
+        targetValue = if (uiState.showCompactOrb) 1f else 0f,
+        animationSpec = tween(300, easing = FastOutSlowInEasing),
+        label = "compactBar"
     )
 
     Box(
@@ -659,17 +671,19 @@ fun JarvisOverlayContent(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = 40.dp),
-                color = Color(0xFF121214),
+                color = nexusColors.background,
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
             ) {
-                ConversationViewInsideOverlay(
-                    uiState = uiState,
-                    chatRepository = chatRepository,
-                    onBackClose = { uiState.showConversation = false },
-                    onMicClick = onMicClick,
-                    onPauseClick = onPauseClick,
-                    onSendMessage = onSendMessage
-                )
+                chatRepository?.let { repo ->
+                    ConversationViewInsideOverlay(
+                        uiState = uiState,
+                        chatRepository = repo,
+                        onBackClose = { uiState.showConversation = false },
+                        onMicClick = onMicClick,
+                        onPauseClick = onPauseClick,
+                        onSendMessage = onSendMessage
+                    )
+                }
             }
         }
 
@@ -698,7 +712,7 @@ fun JarvisOverlayContent(
 
         // ─── ORBE INMERSIVO (capa expandida sobre la barra) ───
         AnimatedVisibility(
-            visible = !uiState.showConversation && isActive,
+            visible = !uiState.showConversation && isActive && !uiState.showCompactOrb,
             enter = fadeIn(tween(400)),
             exit = fadeOut(tween(400)),
             modifier = Modifier
@@ -708,17 +722,16 @@ fun JarvisOverlayContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(200.dp)
-                    .padding(bottom = 100.dp),
+                    .height(220.dp),
                 contentAlignment = Alignment.Center
             ) {
                 val orbSize by animateDpAsState(
-                    targetValue = 35.dp + (orbExpansionProgress * 100).dp,
+                    targetValue = 60.dp + (orbExpansionProgress * 120).dp,
                     animationSpec = tween(700, easing = FastOutSlowInEasing),
                     label = "orbSize"
                 )
                 val orbOffsetY by animateDpAsState(
-                    targetValue = (orbExpansionProgress * (-100f)).dp,
+                    targetValue = 32.dp + (orbExpansionProgress * (-120f)).dp,
                     animationSpec = tween(700, easing = FastOutSlowInEasing),
                     label = "orbOffset"
                 )
@@ -729,19 +742,37 @@ fun JarvisOverlayContent(
                             translationY = orbOffsetY.toPx()
                         }
                 ) {
-                    JarvisOrb(
-                        modifier = Modifier.fillMaxSize(),
-                        energy = barState.energy * (1f + orbExpansionProgress * 0.5f),
-                        maxRings = (3 + (orbExpansionProgress * 3).toInt()).coerceAtMost(6),
-                        expansionProgress = orbExpansionProgress,
-                        showLightCore = true,
-                        showParticles = true
+                    ThinkingOrbs(
+                        state = uiState.jarvisState.toOrbState(),
+                        size = orbSize,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
         }
 
-        // ─── BARRA INFERIOR UNIFICADA ───
+        // ─── ORBE PEQUEÑO (modo compacto: solo orbe, barra deslizada) ───
+        if (compactProgress > 0f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .size(60.dp)
+                    .graphicsLayer {
+                        alpha = compactProgress
+                        scaleX = 0.85f + 0.15f * compactProgress
+                        scaleY = 0.85f + 0.15f * compactProgress
+                    }
+            ) {
+                ThinkingOrbs(
+                    state = uiState.jarvisState.toOrbState(),
+                    size = 60.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+
+        // ─── BARRA INFERIOR UNIFICADA (se desliza a la derecha al escribir/enviar) ───
         UnifiedNexusBottomBar(
             uiState = uiState,
             barState = barState,
@@ -765,6 +796,10 @@ fun JarvisOverlayContent(
             minimalMode = isActive,
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = compactProgress * 1.2f * size.width
+                    alpha = 1f - compactProgress
+                }
         )
     }
 }
@@ -784,21 +819,23 @@ fun UnifiedNexusBottomBar(
     minimalMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val nexusColors = LocalNexusColors.current
     val isConversationMode = uiState.showConversation
 
     val barHeight         = if (minimalMode) 80.dp else 100.dp
-    val orbSize           = 40.dp
+    val orbSize           = if (minimalMode) 50.dp else 44.dp
     val campoAltura       = 60.dp
     val iconSize          = if (minimalMode) 22.dp else 26.dp
     val paddingHorizontal = 20.dp
-    val borderRadius      = 50.dp
+    val borderRadius      = 20.dp
     val spacingEntreItems = if (minimalMode) 10.dp else 15.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(barHeight)
-            .padding(horizontal = 15.dp, vertical = 8.dp)
+            .padding(horizontal = 0.dp, vertical = 5.dp)
+            .offset(y = barHeight / 2 - 10.dp)
     ) {
         Box(
             modifier = Modifier
@@ -816,37 +853,36 @@ fun UnifiedNexusBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = paddingHorizontal),
+                .padding(horizontal = paddingHorizontal)
+                .offset(y = (-10).dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(spacingEntreItems)
         ) {
-            // Orbe (se atenúa en modo inmersivo)
-            val orbAlpha by animateFloatAsState(
-                targetValue = if (minimalMode) 0.3f else 1f,
-                animationSpec = tween(500),
-                label = "orbAlpha"
-            )
-            Box(
-                modifier = Modifier
-                    .size(orbSize)
-                    .graphicsLayer { alpha = orbAlpha }
-                    .clickable(
-                        indication = null,
-                        interactionSource = remember { MutableInteractionSource() }
-                    ) {
-                        if (uiState.jarvisState == JarvisState.IDLE) {
-                            onOrbClick()
-                        }
-                    }
-            ) {
-                JarvisOrb(
-                    modifier = Modifier.fillMaxSize(),
-                    energy = if (uiState.jarvisState == JarvisState.IDLE) 0f else barState.energy,
-                    maxRings = 3,
-                    showLightCore = true,
-                    showParticles = true
-                )
-            }
+//            // Orbe (se atenúa ligeramente en modo inmersivo)
+//            val orbAlpha by animateFloatAsState(
+//                targetValue = if (minimalMode) 0.7f else 1f,
+//                animationSpec = tween(500),
+//                label = "orbAlpha"
+//            )
+//            Box(
+//                modifier = Modifier
+//                    .size(orbSize)
+//                    .graphicsLayer { alpha = orbAlpha }
+//                    .clickable(
+//                        indication = null,
+//                        interactionSource = remember { MutableInteractionSource() }
+//                    ) {
+//                        if (uiState.jarvisState == JarvisState.IDLE) {
+//                            onOrbClick()
+//                        }
+//                    }
+//            ) {
+//                ThinkingOrbs(
+//                    state = uiState.jarvisState.toOrbState(),
+//                    size = orbSize,
+//                    modifier = Modifier.fillMaxSize()
+//                )
+//            }
 
             if (isConversationMode) {
                 // Input para modo conversación
@@ -855,7 +891,7 @@ fun UnifiedNexusBottomBar(
                         .weight(1f)
                         .height(campoAltura)
                         .background(
-                            Color(0xFF2A2A3A).copy(alpha = 0.6f),
+                            nexusColors.bubbleUser.copy(alpha = 0.6f),
                             RoundedCornerShape(24.dp)
                         )
                         .padding(start = 16.dp, end = 6.dp),
@@ -865,18 +901,18 @@ fun UnifiedNexusBottomBar(
                         value = inputText,
                         onValueChange = onInputChange,
                         textStyle = TextStyle(
-                            color = ColorTextMain,
+                            color = nexusColors.textPrimary,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Medium
                         ),
-                        cursorBrush = SolidColor(ColorCyanNexus),
+                        cursorBrush = SolidColor(nexusColors.accentCyan),
                         modifier = Modifier.weight(1f),
                         decorationBox = { innerTextField ->
                             Box(contentAlignment = Alignment.CenterStart) {
                                 if (inputText.isEmpty()) {
                                     Text(
                                         text = "Escribe un mensaje...",
-                                        color = ColorTextMain.copy(alpha = 0.4f),
+                                        color = nexusColors.textPrimary.copy(alpha = 0.4f),
                                         fontSize = 16.sp
                                     )
                                 }
@@ -894,7 +930,7 @@ fun UnifiedNexusBottomBar(
                         Icon(
                             imageVector = Icons.Default.Mic,
                             contentDescription = "Micrófono",
-                            tint = ColorTextMain.copy(alpha = 0.7f),
+                            tint = nexusColors.textPrimary.copy(alpha = 0.7f),
                             modifier = Modifier.size(iconSize)
                         )
                     }
@@ -905,7 +941,7 @@ fun UnifiedNexusBottomBar(
                         modifier = Modifier
                             .size(44.dp)
                             .background(
-                                if (inputText.isNotBlank()) Color(0xFF0066FF) else ColorChipBg,
+                                if (inputText.isNotBlank()) nexusColors.navButtonActive else nexusColors.chipBg,
                                 CircleShape
                             )
                             .clickable(
@@ -917,7 +953,7 @@ fun UnifiedNexusBottomBar(
                         Icon(
                             imageVector = Icons.Default.Send,
                             contentDescription = "Enviar",
-                            tint = if (inputText.isNotBlank()) Color.White else ColorTextMain.copy(alpha = 0.3f),
+                            tint = if (inputText.isNotBlank()) Color.White else nexusColors.textPrimary.copy(alpha = 0.3f),
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -997,12 +1033,11 @@ fun UnifiedNexusBottomBar(
                         contentAlignment = Alignment.Center
                     ) {
                         when (uiState.jarvisState) {
-                            JarvisState.LISTENING -> MicWaveListening(
-                                modifier = Modifier.size(if (minimalMode) 32.dp else 38.dp),
-                                energy = barState.energy
-                            )
-                            JarvisState.SPEAKING -> VoiceWaveCompose(
-                                modifier = Modifier.size(if (minimalMode) 32.dp else 38.dp)
+                            JarvisState.LISTENING, JarvisState.SPEAKING -> Icon(
+                                Icons.Default.Pause,
+                                contentDescription = "Pausar",
+                                tint = Color.White.copy(alpha = 0.8f),
+                                modifier = Modifier.size(if (minimalMode) 22.dp else 26.dp)
                             )
                             else -> Icon(
                                 Icons.Default.Mic,
@@ -1020,7 +1055,7 @@ fun UnifiedNexusBottomBar(
                                 .clip(CircleShape)
                                 .background(
                                     color = if (isConversationMode) {
-                                        Color(0xFF6C3CE1).copy(alpha = 0.3f)
+                                        nexusColors.accentCyan.copy(alpha = 0.3f)
                                     } else {
                                         Color.White.copy(alpha = 0.1f)
                                     }
@@ -1031,7 +1066,7 @@ fun UnifiedNexusBottomBar(
                             Icon(
                                 imageVector = if (isConversationMode) Icons.Default.Chat else Icons.Default.ChatBubbleOutline,
                                 contentDescription = "Conversación",
-                                tint = if (isConversationMode) Color(0xFF4DEEE9) else Color.White.copy(alpha = 0.7f),
+                                tint = if (isConversationMode) nexusColors.accentCyan else Color.White.copy(alpha = 0.7f),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -1053,6 +1088,7 @@ fun ConversationViewInsideOverlay(
     onSendMessage: (String) -> Unit
 ) {
     val messagesFlow = chatRepository.getMessagesForSession().collectAsState(initial = emptyList())
+    val nexusColors = LocalNexusColors.current
     val roomMessages = messagesFlow.value
     var inputText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
@@ -1075,7 +1111,7 @@ fun ConversationViewInsideOverlay(
             .padding(top = 40.dp)
             .shadow(elevation = 24.dp, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        colors = CardDefaults.cardColors(containerColor = ColorBgDark)
+        colors = CardDefaults.cardColors(containerColor = nexusColors.surface)
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
@@ -1092,11 +1128,11 @@ fun ConversationViewInsideOverlay(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF2A2A3A))
+                        .background(nexusColors.bubbleUser)
                         .clickable { onBackClose() },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Cerrar", tint = ColorCyanNexus, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Default.ArrowBack, contentDescription = "Cerrar", tint = nexusColors.accentCyan, modifier = Modifier.size(22.dp))
                 }
                 Text("Conversación", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Box(modifier = Modifier.size(40.dp))
@@ -1106,10 +1142,10 @@ fun ConversationViewInsideOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .background(ColorChipBg, RoundedCornerShape(16.dp))
+                    .background(nexusColors.chipBg, RoundedCornerShape(16.dp))
                     .padding(horizontal = 14.dp, vertical = 4.dp)
             ) {
-                Text("${uiMessages.size} mensajes", color = Color(0xFF888899), fontSize = 12.sp)
+                Text("${uiMessages.size} mensajes", color = nexusColors.textTertiary, fontSize = 12.sp)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -1129,13 +1165,13 @@ fun ConversationViewInsideOverlay(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(120.dp)
-                                .background(Color(0xFF1A1A2E), RoundedCornerShape(16.dp)),
+                                .background(nexusColors.surfaceVariant, RoundedCornerShape(16.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("💬", fontSize = 40.sp)
-                                Text("No hay mensajes aún", color = Color(0xFF888899), fontSize = 14.sp)
-                                Text("Empieza una conversación", color = Color(0xFF666677), fontSize = 12.sp)
+                                Text("No hay mensajes aún", color = nexusColors.textTertiary, fontSize = 14.sp)
+                                Text("Empieza una conversación", color = nexusColors.textSecondary, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1176,25 +1212,26 @@ fun ConversationBottomBar(
     onPauseClick: () -> Unit,
     uiState: JarvisOverlayUiState
 ) {
+    val nexusColors = LocalNexusColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 12.dp)
             .height(60.dp)
-            .background(Color(0xFF1A1A2E), RoundedCornerShape(30.dp))
+            .background(nexusColors.surfaceVariant, RoundedCornerShape(30.dp))
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicTextField(
             value = inputText,
             onValueChange = onInputChange,
-            textStyle = TextStyle(color = ColorTextMain, fontSize = 15.sp),
-            cursorBrush = SolidColor(ColorCyanNexus),
+            textStyle = TextStyle(color = nexusColors.textPrimary, fontSize = 15.sp),
+            cursorBrush = SolidColor(nexusColors.accentCyan),
             modifier = Modifier.weight(1f).padding(start = 8.dp),
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (inputText.isEmpty()) {
-                        Text("Escribe un mensaje...", color = ColorTextMain.copy(alpha = 0.4f), fontSize = 15.sp)
+                        Text("Escribe un mensaje...", color = nexusColors.textPrimary.copy(alpha = 0.4f), fontSize = 15.sp)
                     }
                     innerTextField()
                 }
@@ -1210,7 +1247,7 @@ fun ConversationBottomBar(
             Icon(
                 Icons.Default.Mic,
                 contentDescription = "Micrófono",
-                tint = if (uiState.jarvisState == JarvisState.LISTENING) ColorCyanNexus else ColorTextMain
+                tint = if (uiState.jarvisState == JarvisState.LISTENING) nexusColors.accentCyan else nexusColors.textPrimary
             )
         }
 
@@ -1218,7 +1255,7 @@ fun ConversationBottomBar(
             modifier = Modifier
                 .size(40.dp)
                 .background(
-                    if (inputText.isNotBlank()) Color(0xFF0066FF) else Color(0xFF2A2A3A),
+                    if (inputText.isNotBlank()) nexusColors.navButtonActive else nexusColors.bubbleUser,
                     CircleShape
                 )
                 .clickable(enabled = inputText.isNotBlank(), onClick = onSendClick),
@@ -1227,7 +1264,7 @@ fun ConversationBottomBar(
             Icon(
                 Icons.Default.Send,
                 contentDescription = "Enviar",
-                tint = if (inputText.isNotBlank()) Color.White else ColorTextMain.copy(alpha = 0.3f),
+                tint = if (inputText.isNotBlank()) Color.White else nexusColors.textPrimary.copy(alpha = 0.3f),
                 modifier = Modifier.size(18.dp)
             )
         }
@@ -1237,6 +1274,7 @@ fun ConversationBottomBar(
 // ─── BURBUJAS DE CHAT ────────────────────────────────────────────────────
 @Composable
 fun ChatBubbleStyled(message: Message) {
+    val nexusColors = LocalNexusColors.current
     val isUser = message.sender == Sender.USER
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1254,13 +1292,13 @@ fun ChatBubbleStyled(message: Message) {
                     )
                 )
                 .background(
-                    if (isUser) Color(0xFF2A2A3A) else Color(0xFF1A2A3A)
+                    if (isUser) nexusColors.bubbleUser else nexusColors.bubbleAssistant
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             Text(
                 text = if (isUser) "Tú" else "Nexus",
-                color = if (isUser) Color(0xFF888899) else ColorCyanNexus,
+                color = if (isUser) nexusColors.textTertiary else nexusColors.accentCyan,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 4.dp)
@@ -1271,7 +1309,7 @@ fun ChatBubbleStyled(message: Message) {
             } else {
                 Text(
                     text = message.text,
-                    color = ColorTextMain,
+                    color = nexusColors.textPrimary,
                     fontSize = 14.sp,
                     lineHeight = 20.sp
                 )
@@ -1279,7 +1317,7 @@ fun ChatBubbleStyled(message: Message) {
 
             Text(
                 text = message.time,
-                color = Color(0xFF666677),
+                color = nexusColors.textSecondary,
                 fontSize = 10.sp,
                 modifier = Modifier.padding(top = 4.dp)
             )
@@ -1289,10 +1327,11 @@ fun ChatBubbleStyled(message: Message) {
 
 @Composable
 fun TypingIndicatorStyled() {
+    val nexusColors = LocalNexusColors.current
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1A2A3A))
+            .background(nexusColors.bubbleAssistant)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1300,12 +1339,12 @@ fun TypingIndicatorStyled() {
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(ColorCyanNexus.copy(alpha = 0.2f)),
+                .background(nexusColors.accentCyan.copy(alpha = 0.2f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = "◆",
-                color = ColorCyanNexus,
+                color = nexusColors.accentCyan,
                 fontSize = 14.sp
             )
         }
@@ -1326,7 +1365,7 @@ fun TypingIndicatorStyled() {
                     modifier = Modifier
                         .size(8.dp)
                         .clip(CircleShape)
-                        .background(ColorCyanNexus.copy(alpha = alpha))
+                        .background(nexusColors.accentCyan.copy(alpha = alpha))
                 )
             }
         }
@@ -1336,6 +1375,7 @@ fun TypingIndicatorStyled() {
 // ─── OTROS COMPONENTES DE CHAT ──────────────────────────────────────────
 @Composable
 fun ChatBubble(message: Message) {
+    val nexusColors = LocalNexusColors.current
     val isUser = message.sender == Sender.USER
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1351,30 +1391,32 @@ fun ChatBubble(message: Message) {
                         bottomEnd = if (isUser) 4.dp else 18.dp
                     )
                 )
-                .background(if (isUser) Color(0xFF2A2A3A) else Color(0xFF3A3A50))
+                .background(if (isUser) nexusColors.bubbleUser else nexusColors.bubbleAssistant)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .widthIn(max = 280.dp)
         ) {
-            Text(text = message.text, color = ColorTextMain, fontSize = 14.sp)
+            Text(text = message.text, color = nexusColors.textPrimary, fontSize = 14.sp)
         }
     }
 }
 
 @Composable
 fun SuggestionChip(text: String, onClick: () -> Unit) {
+    val nexusColors = LocalNexusColors.current
     Box(
         modifier = Modifier
-            .border(1.dp, ColorChipBorder, RoundedCornerShape(16.dp))
-            .background(ColorChipBg, RoundedCornerShape(16.dp))
+            .border(1.dp, nexusColors.chipBorder, RoundedCornerShape(16.dp))
+            .background(nexusColors.chipBg, RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Text(text = text, color = Color(0xFFCCCCEE), fontSize = 12.sp)
+        Text(text = text, color = nexusColors.textPrimary, fontSize = 12.sp)
     }
 }
 
 @Composable
 fun TypingIndicator() {
+    val nexusColors = LocalNexusColors.current
     Row(
         modifier = Modifier.padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1392,7 +1434,7 @@ fun TypingIndicator() {
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF4DEEE9).copy(alpha = alpha))
+                    .background(nexusColors.accentCyan.copy(alpha = alpha))
             )
         }
     }
@@ -1401,6 +1443,7 @@ fun TypingIndicator() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BottomInputBar(text: String, onValueChange: (String) -> Unit, onSendClick: () -> Unit) {
+    val nexusColors = LocalNexusColors.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1411,13 +1454,13 @@ fun BottomInputBar(text: String, onValueChange: (String) -> Unit, onSendClick: (
         TextField(
             value = text,
             onValueChange = onValueChange,
-            placeholder = { Text("Escribe un mensaje...", color = Color(0xFF888899)) },
+            placeholder = { Text("Escribe un mensaje...", color = nexusColors.textTertiary) },
             modifier = Modifier.weight(1f),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color(0xFF1C1C1E),
-                unfocusedContainerColor = Color(0xFF1C1C1E),
-                focusedTextColor = ColorTextMain,
-                unfocusedTextColor = ColorTextMain,
+                focusedContainerColor = nexusColors.surface,
+                unfocusedContainerColor = nexusColors.surface,
+                focusedTextColor = nexusColors.textPrimary,
+                unfocusedTextColor = nexusColors.textPrimary,
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent
             ),
@@ -1425,8 +1468,8 @@ fun BottomInputBar(text: String, onValueChange: (String) -> Unit, onSendClick: (
         )
         FloatingActionButton(
             onClick = onSendClick,
-            containerColor = Color(0xFF2A2A3A),
-            contentColor = Color(0xFF4DEEE9),
+            containerColor = nexusColors.bubbleUser,
+            contentColor = nexusColors.accentCyan,
             shape = CircleShape,
             modifier = Modifier.size(48.dp)
         ) {
@@ -1449,6 +1492,7 @@ private fun IconButton(onClick: () -> Unit, modifier: Modifier = Modifier, conte
 @Composable
 fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
     val context = LocalContext.current
+    val nexusColors = LocalNexusColors.current
 
     var feedback by remember(uiState.fullHtmlText) { mutableStateOf<Boolean?>(null) }
 
@@ -1464,7 +1508,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() }
             ),
-        color = Color(0xFF131315),
+        color = nexusColors.background,
         shape = RoundedCornerShape(
             topStart = 28.dp,
             topEnd = 28.dp,
@@ -1492,7 +1536,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                     modifier = Modifier
                         .width(40.dp)
                         .height(4.dp)
-                        .background(Color(0xFF383842), CircleShape)
+                        .background(nexusColors.chipBorder, CircleShape)
                 )
             }
 
@@ -1541,7 +1585,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                         Icon(
                             Icons.Default.ContentCopy,
                             contentDescription = "Copiar",
-                            tint = Color.Gray,
+                            tint = nexusColors.textTertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1567,7 +1611,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                         Icon(
                             Icons.Default.Language,
                             contentDescription = "Buscar",
-                            tint = Color.Gray,
+                            tint = nexusColors.textTertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1583,7 +1627,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                         Icon(
                             Icons.Default.ThumbUp,
                             contentDescription = "Me gusta",
-                            tint = if (feedback == true) ColorCyanNexus else Color.Gray,
+                            tint = if (feedback == true) nexusColors.accentCyan else nexusColors.textTertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1599,7 +1643,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
                         Icon(
                             Icons.Default.ThumbDown,
                             contentDescription = "No me gusta",
-                            tint = if (feedback == false) Color(0xFFFF4D4D) else Color.Gray,
+                            tint = if (feedback == false) nexusColors.accentRed else nexusColors.textTertiary,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -1614,6 +1658,7 @@ fun ResultsPanel(uiState: JarvisOverlayUiState, onPanelTouch: () -> Unit = {}) {
 // ─── IMAGEN DE RED ────────────────────────────────────────────────────────
 @Composable
 private fun NetworkImage(url: String, modifier: Modifier = Modifier) {
+    val nexusColors = LocalNexusColors.current
     val context = LocalContext.current
     var bitmap by remember(url) { mutableStateOf<android.graphics.Bitmap?>(null) }
 
@@ -1637,18 +1682,19 @@ private fun NetworkImage(url: String, modifier: Modifier = Modifier) {
             }
         )
     } else {
-        Box(modifier = modifier.background(Color(0xFF2A2A3A)))
+        Box(modifier = modifier.background(nexusColors.bubbleUser))
     }
 }
 
 @Composable
 private fun SourceChip(url: String) {
     val context = LocalContext.current
+    val nexusColors = LocalNexusColors.current
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(ColorChipBg)
-            .border(1.dp, ColorChipBorder, RoundedCornerShape(14.dp))
+            .background(nexusColors.chipBg)
+            .border(1.dp, nexusColors.chipBorder, RoundedCornerShape(14.dp))
             .clickable {
                 try {
                     context.startActivity(
@@ -1662,13 +1708,14 @@ private fun SourceChip(url: String) {
             }
             .padding(horizontal = 12.dp, vertical = 6.dp)
     ) {
-        Text(text = " Fuente", color = Color(0xFFCCCCEE), fontSize = 12.sp)
+        Text(text = " Fuente", color = nexusColors.textSecondary, fontSize = 12.sp)
     }
 }
 
 // ─── ONDA DE VOZ ──────────────────────────────────────────────────────────
 @Composable
 private fun VoiceWaveCompose(modifier: Modifier = Modifier) {
+    val nexusColors = LocalNexusColors.current
     val infiniteTransition = rememberInfiniteTransition(label = "wave")
     val phase by infiniteTransition.animateFloat(
         initialValue  = 0f,
@@ -1678,7 +1725,7 @@ private fun VoiceWaveCompose(modifier: Modifier = Modifier) {
     )
     val wavePaint = remember {
         AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.WHITE
+            color = nexusColors.textPrimary.toArgb()
             alpha = 200
             style = AndroidPaint.Style.FILL
         }
@@ -1724,8 +1771,6 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showPanel = false
             serverProcessing = false
             showCompactOrb = false
-            orbTargetScale = 2.5f
-            orbTargetOffsetY = -80f
         }
         JarvisState.THINKING  -> {
             labelText = ""
@@ -1734,8 +1779,6 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showPause = false
             barColors = BarColorMode.THINKING
             showCompactOrb = false
-            orbTargetScale = 3.5f
-            orbTargetOffsetY = -140f
         }
         JarvisState.SPEAKING  -> {
             labelText = ""
@@ -1744,8 +1787,6 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             showPause = true
             barColors = BarColorMode.SPEAKING
             showCompactOrb = false
-            orbTargetScale = 2.0f
-            orbTargetOffsetY = -60f
         }
 
         JarvisState.IDLE      -> {
@@ -1760,11 +1801,17 @@ fun JarvisOverlayUiState.applyJarvisState(state: JarvisState) {
             pendingWhatsappContact = ""
             pendingWhatsappMessage = ""
             showCompactOrb = false
-            orbTargetScale = 1f
-            orbTargetOffsetY = 0f
         }
     }
 }
+
+fun JarvisState.toOrbState(): OrbState = when (this) {
+    JarvisState.IDLE      -> OrbState.WORKING
+    JarvisState.LISTENING -> OrbState.LISTENING
+    JarvisState.THINKING  -> OrbState.SEARCHING
+    JarvisState.SPEAKING  -> OrbState.COMPOSING
+}
+
 
 fun JarvisOverlayUiState.applyText(text: String) {
     val formatted = text
@@ -1815,6 +1862,7 @@ fun JarvisOverlayUiState.hidePanel() {
 // ─── HTML TEXT ──────────────────────────────────────────────────────────
 @Composable
 fun HtmlText(html: String, modifier: Modifier = Modifier) {
+    if (html.isBlank()) return
     val context = LocalContext.current
     AndroidView(
         factory = {
@@ -1876,12 +1924,15 @@ fun HtmlText(html: String, modifier: Modifier = Modifier) {
 
 // ─── PREVIEWS ─────────────────────────────────────────────────────────────
 @Composable
-fun previewUiState(): JarvisOverlayUiState {
+fun previewUiState(
+    state: JarvisState = JarvisState.IDLE,
+    mostrarPanel: Boolean = true
+): JarvisOverlayUiState {
     return remember {
         JarvisOverlayUiState().apply {
-            jarvisState = JarvisState.IDLE
+            jarvisState = state
             labelText = "NEXUS"
-            showPanel = true
+            showPanel = mostrarPanel
             transcription = "Aquí aparecerán los resultados de búsqueda."
             fullHtmlText = "<b>Resultado de ejemplo</b><br>• Punto 1<br>• Punto 2"
             sourceUrls = listOf("https://ejemplo.com/fuente1", "https://ejemplo.com/fuente2")
@@ -1899,13 +1950,49 @@ fun previewUiState(): JarvisOverlayUiState {
 
 @Composable
 fun previewBarState(): ListeningBarState {
-    return remember { ListeningBarState() }
+    return remember { ListeningBarState().apply { animateWithEnergy(0.7f) } }
 }
 
+@Preview(
+    name = "Overlay Completo (THINKING)",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 915,
+    backgroundColor = 0xFF0A0E27
+)
 @Composable
-fun previewChatRepository(): ChatRepository {
-    val context = LocalContext.current
-    return remember { ChatRepository(context.applicationContext) }
+fun PreviewJarvisOverlayThinking() {
+    JarvisOverlayContent(
+        uiState = previewUiState(state = JarvisState.THINKING),
+        barState = previewBarState(),
+        chatRepository = null,
+        onMicClick = {},
+        onPauseClick = {},
+        onBackgroundClick = {},
+        onOrbClick = {},
+        onSendMessage = {}
+    )
+}
+
+@Preview(
+    name = "Overlay Escuchando (LISTENING)",
+    showBackground = true,
+    widthDp = 412,
+    heightDp = 915,
+    backgroundColor = 0xFF0A0E27
+)
+@Composable
+fun PreviewJarvisOverlayListening() {
+    JarvisOverlayContent(
+        uiState = previewUiState(state = JarvisState.LISTENING, mostrarPanel = false),
+        barState = previewBarState(),
+        chatRepository = null,
+        onMicClick = {},
+        onPauseClick = {},
+        onBackgroundClick = {},
+        onOrbClick = {},
+        onSendMessage = {}
+    )
 }
 
 @Preview(
@@ -1917,25 +2004,15 @@ fun previewChatRepository(): ChatRepository {
 )
 @Composable
 fun PreviewJarvisOverlay() {
-    val uiState = previewUiState()
-    val barState = previewBarState()
-    val chatRepo = previewChatRepository()
-
-    val onMicClick: () -> Unit = {}
-    val onPauseClick: () -> Unit = {}
-    val onBackgroundClick: () -> Unit = {}
-    val onOrbClick: () -> Unit = {}
-    val onSendMessage: (String) -> Unit = {}
-
     JarvisOverlayContent(
-        uiState = uiState,
-        barState = barState,
-        chatRepository = chatRepo,
-        onMicClick = onMicClick,
-        onPauseClick = onPauseClick,
-        onBackgroundClick = onBackgroundClick,
-        onOrbClick = onOrbClick,
-        onSendMessage = onSendMessage
+        uiState = previewUiState(),
+        barState = previewBarState(),
+        chatRepository = null,
+        onMicClick = {},
+        onPauseClick = {},
+        onBackgroundClick = {},
+        onOrbClick = {},
+        onSendMessage = {}
     )
 }
 

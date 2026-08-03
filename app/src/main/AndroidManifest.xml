@@ -74,7 +74,7 @@
         android:usesCleartextTraffic="true"
         android:resizeableActivity="true"
         tools:targetApi="31">
-
+        <meta-data android:name="firebase_appcheck_debug_secret" android:value="a59993c2-55b9-4a71-8ce5-eb03bfb718d4" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

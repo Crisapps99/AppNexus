@@ -15,22 +15,12 @@ import kotlin.math.sin
 class ListeningBarState {
     var energy by mutableFloatStateOf(0f)
         private set
-    var orbScale by mutableFloatStateOf(1f)
-        private set
-    var orbOffsetY by mutableFloatStateOf(0f)
-        private set
-
     fun animateWithEnergy(e: Float) {
         energy = (energy * 0.6f) + (e.coerceIn(0f, 1f) * 0.4f)
     }
 
     fun updateProgress(progress: Float) {
         animateWithEnergy(progress)
-    }
-
-    fun animateOrbExpansion(scale: Float, offsetY: Float) {
-        orbScale = (orbScale * 0.7f) + (scale * 0.3f)
-        orbOffsetY = (orbOffsetY * 0.7f) + (offsetY * 0.3f)
     }
 }
 
@@ -104,7 +94,7 @@ fun ListeningBar(
             val margin = 10f * density
             val rectBox = RectF(margin, margin, w - margin, h - margin)
 
-            val dynamicRadius = rectBox.height() / 2f
+            val dynamicRadius = 18f *density
 
             if (jarvisState != JarvisState.IDLE) {
                 val shader = SweepGradient(w / 2f, h / 2f, siriColors, null)

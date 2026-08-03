@@ -6,8 +6,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.getValue
@@ -15,61 +24,63 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.myapplication.activity.LoginActivity
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.graphics.drawscope.rotate
+import com.example.myapplication.ui.NexusBackground
 import com.example.myapplication.ui.JarvisOrb
-import com.ncorti.slidetoact.SlideToActView
-// Easing personalizado que imita OvershootInterpolator
-class OvershootEasing(private val tension: Float = 1.5f) : Easing {
-    override fun transform(x: Float): Float {
-        val x1 = x - 1f
-        return x1 * x1 * ((tension + 1) * x1 + tension) + 1f
-    }
-}
+import com.example.myapplication.ui.orbs.ThinkingOrbs
+import com.example.myapplication.ui.orbs.core.OrbState
+//import com.example.myapplication.ui.JarvisOrb
+import com.example.myapplication.ui.theme.LocalNexusColors
+import com.example.myapplication.ui.theme.NexusTheme
 
 class MainActivity : ComponentActivity() {
-    private var sliderResetKey = mutableStateOf(0)
 
     override fun onResume() {
         super.onResume()
-        sliderResetKey.value++
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         enableEdgeToEdge()
         setContent {
-            val resetKey by sliderResetKey
-            var energy by remember { mutableFloatStateOf(0f) }
+            NexusTheme {
+                var energy by remember { mutableFloatStateOf(0f) }
 
-            val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-            val pulseValue by infiniteTransition.animateFloat(
-                initialValue = 0f,
-                targetValue = 8f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(3000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
+                val infiniteTransition = rememberInfiniteTransition(label = "pulse")
+                val pulseValue by infiniteTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 8f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(3000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    )
                 )
-            )
 
-            LaunchedEffect(pulseValue) {
-                energy = pulseValue
+                LaunchedEffect(pulseValue) {
+                    energy = pulseValue
+                }
+
+                MainComposeScreen(energy = energy)
             }
-
-            MainComposeScreen(energy = energy, sliderKey = resetKey)
         }
 
     }
@@ -77,21 +88,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun MainComposeScreen(energy: Float, sliderKey: Int = 0) {
+fun MainComposeScreen(energy: Float) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val nexusColors = LocalNexusColors.current
     var isTransitioning by remember { mutableStateOf(false) }
     val animScale = remember { Animatable(1f) }
     val animAlpha = remember { Animatable(0f) }
-    // Colores exactos de tu ejemplo ListeningBarView
-    val neonColors = listOf(
-        Color(0xFF2979FF), // azul eléctrico
-        Color(0xFFD500F9), // violeta neón
-        Color(0xFFFF1744), // rojo vivo
-        Color(0xFFFF6D00), // naranja
-        Color(0xFFFFD600), // amarillo
-        Color(0xFF00E676), // verde neón
-        Color(0xFF2979FF)  // cierra el ciclo
-    )
+    val skyBlue = Color(0xFF64B5F6)
 
     val infiniteTransition = rememberInfiniteTransition(label = "neon")
     val rotation by infiniteTransition.animateFloat(
@@ -103,94 +107,148 @@ fun MainComposeScreen(energy: Float, sliderKey: Int = 0) {
         ), label = "rotation"
     )
 
+    // Ring progress animation (se activa al presionar)
+    val ringProgress = remember { Animatable(0f) }
+    var isPressed by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         animAlpha.animateTo(1f, tween(1500))
     }
 
-    Box(modifier = Modifier.fillMaxSize().padding(WindowInsets.systemBars.asPaddingValues())) {
+    var started by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (started) {
+                isTransitioning = false
+                ringProgress.snapTo(0f)
+                animAlpha.snapTo(1f)
+                animScale.snapTo(1f)
+            }
+            started = true
+        }
+    }
 
-        // --- PARTE CENTRAL (ORBE Y TEXTOS) ---
+    LaunchedEffect(isPressed) {
+        if (isPressed) {
+            ringProgress.snapTo(0f)
+            ringProgress.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
+            isTransitioning = true
+            context.startActivity(Intent(context, LoginActivity::class.java))
+        } else {
+            ringProgress.snapTo(0f)
+        }
+    }
+
+    Box(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        NexusBackground()
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(WindowInsets.systemBars.asPaddingValues())
+        ) {
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+//            ThinkingOrbs(
+//                state = OrbState.WORKING,
+//                size = 300.dp,
+//                modifier = Modifier
+//                    .scale(animScale.value)
+//                    .alpha(if (isTransitioning) 0f else animAlpha.value)
+//            )
             JarvisOrb(
                 modifier = Modifier
-                    .size(490.dp)
+                    .size(430.dp)
                     .scale(animScale.value)
                     .alpha(if (isTransitioning) 0f else animAlpha.value),
                 energy = energy
             )
+
             Spacer(modifier = Modifier.height(22.dp))
             Text(
                 text = "NEXUS",
                 fontSize = 56.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = nexusColors.textPrimary,
                 letterSpacing = 4.sp,
                 modifier = Modifier
-                    .offset(y = (-100).dp)
                     .alpha(if (isTransitioning) 0f else animAlpha.value)
             )
             Text(
                 text = "Tu asistente de voz inteligente",
                 fontSize = 20.sp,
-                color = Color.LightGray,
+                color = nexusColors.textSecondary,
                 modifier = Modifier
-                    .offset(y = (-100).dp)
                     .alpha(if (isTransitioning) 0f else animAlpha.value)
             )
-        }
 
-        // --- PARTE INFERIOR (SLIDER CON GLOW ROTATORIO) ---
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .offset(y = (-50).dp)
-                .padding(horizontal = 55.dp, vertical = 60.dp)
-                .fillMaxWidth()
-                .height(75.dp)
-                .alpha(animAlpha.value)
-                .padding(0.dp)  // separación interna para que el slider no tape el glow
-        ) {
-            key(sliderKey){
-                var isTransitioning by remember { mutableStateOf(false) }
-                AndroidView(
-                    factory = { ctx ->
-                        SlideToActView(ctx).apply {
-                            text = "COMENZAR"
-                            textColor = android.graphics.Color.WHITE
-                            // textAppearance = R.style.SliderTextAppearance  // comenta si no existe
-                            outerColor = android.graphics.Color.parseColor("#33F0FBFF")
-                            innerColor = android.graphics.Color.parseColor("#B3FFFFFF")
-                            sliderIcon = R.drawable.ic_mic_vector
-                            bumpVibration = 50L
+            Spacer(modifier = Modifier.height(48.dp))
 
-                            onSlideCompleteListener = object : SlideToActView.OnSlideCompleteListener {
-                                    override fun onSlideComplete(view: SlideToActView) {
-                                        if (isTransitioning) return
-                                        isTransitioning = true
-
-                                        postDelayed({
-                                            context.startActivity(
-                                                Intent(
-                                                    context,
-                                                    LoginActivity::class.java
-                                                )
-                                            )
-                                        }, 200)
-                                    }
+            // --- BOTÓN CIRCULAR CON ANILLO CELESTE POR FUERA ---
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(84.dp)
+                    .alpha(if (isTransitioning) 0f else animAlpha.value)
+            ) {
+                Canvas(modifier = Modifier.size(84.dp)) {
+                    val sweepAngle = if (isPressed) ringProgress.value * 360f else 90f
+                    drawArc(
+                        color = skyBlue,
+                        startAngle = rotation,
+                        sweepAngle = sweepAngle,
+                        useCenter = false,
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round),
+                        topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+                        size = androidx.compose.ui.geometry.Size(
+                            size.width - 2.dp.toPx(),
+                            size.height - 2.dp.toPx()
+                        )
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(nexusColors.buttonInner)
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown()
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                isPressed = true
+                                waitForUpOrCancellation()
+                                isPressed = false
                             }
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Mic,
+                        contentDescription = "Comenzar",
+                        tint = nexusColors.textOnPrimary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = if (isPressed) "Mantén presionado..." else "Mantén para iniciar",
+                fontSize = 14.sp,
+                color = nexusColors.textTertiary,
+                modifier = Modifier.alpha(if (isTransitioning) 0f else animAlpha.value)
+            )
+        }
         }
 
     }
-
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF070B2C)

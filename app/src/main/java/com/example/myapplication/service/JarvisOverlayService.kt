@@ -26,6 +26,7 @@ import androidx.core.app.NotificationCompat
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.myapplication.activity.JarActivity
 import com.example.myapplication.core.audio.ContinuousVoiceEngine
+import com.example.myapplication.ui.theme.NexusTheme
 import com.example.myapplication.core.integrations.SearchResult
 import com.example.myapplication.core.memory.ScreenMemory
 import com.example.myapplication.core.util.NexusLogger
@@ -45,6 +46,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     // ── Ventana ──────────────────────────────────────────────────────────────
     private var windowManager: WindowManager? = null
     private var composeView: ComposeView? = null
+    private var overlayParams: WindowManager.LayoutParams? = null
 
     // ── Estado Compose ───────────────────────────────────────────────────────
     private val uiState   = JarvisOverlayUiState()
@@ -100,9 +102,42 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
                     uiState.showWhatsappPreview = true
                     uiState.showPanel = true
                     showOverlay()
+                    syncOverlayTouchable()
                 }
             }
         }
+    }
+
+    private val compactModeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val compact = intent?.getBooleanExtra("compact", false) ?: return
+            mainHandler.post {
+                uiState.showCompactOrb = compact
+                syncOverlayTouchable()
+            }
+        }
+    }
+
+    // ── TOUCH PASSTHROUGH: el overlay solo captura toques si hay UI interactiva ──
+    // FLAG_NOT_TOUCHABLE → los toques atraviesan la ventana y llegan a la app de abajo.
+    private fun setOverlayTouchable(touchable: Boolean) {
+        overlayParams?.let { params ->
+            params.flags = if (touchable)
+                params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            else
+                params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            runCatching { windowManager?.updateViewLayout(composeView, params) }
+        }
+    }
+
+    // Regla: touchable SOLO si hay panel interactivo y NO estamos en modo compacto
+    // (modo compacto = ejecutando acciones → nunca bloquear toques).
+    private fun syncOverlayTouchable() {
+        val interactivo = uiState.showPanel ||
+                uiState.showWhatsappPreview ||
+                uiState.showConversation ||
+                uiState.showMusicResult
+        setOverlayTouchable(!uiState.showCompactOrb && interactivo)
     }
     override fun onCreate() {
         super.onCreate()
@@ -119,6 +154,8 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         }
 
         registerReceiver(whatsappPreviewReceiver, IntentFilter("JARVIS.SHOW_WHATSAPP_PREVIEW"),
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Context.RECEIVER_NOT_EXPORTED else 0)
+        registerReceiver(compactModeReceiver, IntentFilter("JARVIS.SET_COMPACT_MODE"),
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Context.RECEIVER_NOT_EXPORTED else 0)
 
         startWatchdog()
@@ -158,6 +195,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         watchdogJob?.cancel()
         healthCheckJob?.cancel()
         runCatching { unregisterReceiver(whatsappPreviewReceiver) }
+        runCatching { unregisterReceiver(compactModeReceiver) }
         controller?.destroy()
         controller = null
         composeView?.let {
@@ -205,35 +243,37 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
 
             composeView = ComposeView(this).apply {
                 setContent {
-                    JarvisOverlayContent(
-                        uiState = uiState,
-                        barState = barState,
-                        chatRepository = chatRepository,
-                        onMicClick = { onWakeWordDetected() },
-                        onPauseClick = {
-                            controller?.let {
-                                it.detenerAudio()
-                                renderState(JarvisState.IDLE)
+                    NexusTheme {
+                        JarvisOverlayContent(
+                            uiState = uiState,
+                            barState = barState,
+                            chatRepository = chatRepository,
+                            onMicClick = { onWakeWordDetected() },
+                            onPauseClick = {
+                                controller?.let {
+                                    it.detenerAudio()
+                                    renderState(JarvisState.IDLE)
+                                }
+                            },
+                            onBackgroundClick = { handleBackgroundDismiss() },
+                            onPanelTouch = { resetPanelAutoHideTimer() },
+                            onOrbClick = {
+                                composeView?.apply {
+                                    visibility = View.GONE
+                                    alpha = 0f
+                                }
+                                controller?.detenerSesionCompleta()
+                                val intent = Intent(this@JarvisOverlayService, JarActivity::class.java).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                                    putExtra("reset_to_wakeword", true)
+                                }
+                                startActivity(intent)
+                            },
+                            onSendMessage = { text ->
+                                controller?.enviarComandoAlServidor(text)
                             }
-                        },
-                        onBackgroundClick = { handleBackgroundDismiss() },
-                        onPanelTouch = { resetPanelAutoHideTimer() },
-                        onOrbClick = {
-                            composeView?.apply {
-                                visibility = View.GONE
-                                alpha = 0f
-                            }
-                            controller?.detenerSesionCompleta()
-                            val intent = Intent(this@JarvisOverlayService, JarActivity::class.java).apply {
-                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                                putExtra("reset_to_wakeword", true)
-                            }
-                            startActivity(intent)
-                        },
-                        onSendMessage = { text ->
-                            controller?.enviarComandoAlServidor(text)
-                        }
-                    )
+                        )
+                    }
                 }
             }
 
@@ -256,10 +296,12 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
                 else WindowManager.LayoutParams.TYPE_PHONE,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
                 PixelFormat.TRANSLUCENT
             )
             params.gravity = Gravity.BOTTOM
+            overlayParams = params
 
             windowManager?.addView(composeView, params)
             composeView?.visibility = View.GONE
@@ -291,8 +333,8 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             uiState.pendingWhatsappContact = ""
             uiState.pendingWhatsappMessage = ""
 
+            syncOverlayTouchable()
             barState.updateProgress(0.15f)
-            barState.animateOrbExpansion(1f, 0f)
 
             resumeWakeWordDetection()
         }
@@ -313,6 +355,8 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             if (!isOverlayReady) return@post
             uiState.applyText(text)
             uiState.showPanel = true
+            showOverlay()
+            syncOverlayTouchable()
             resetWatchdog()
         }
     }
@@ -340,20 +384,13 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             }
 
             uiState.applyJarvisState(state)
+            syncOverlayTouchable()
             barState.animateWithEnergy(when (state) {
                 JarvisState.LISTENING -> 0.7f
                 JarvisState.THINKING  -> 0.4f
                 JarvisState.SPEAKING  -> 0.6f
                 JarvisState.IDLE      -> 0.15f
             })
-
-            val (orbScale, orbOffset) = when (state) {
-                JarvisState.IDLE      -> 1f to 0f
-                JarvisState.LISTENING -> 2.5f to -80f
-                JarvisState.THINKING  -> 3.5f to -140f
-                JarvisState.SPEAKING  -> 2.0f to -60f
-            }
-            barState.animateOrbExpansion(orbScale, orbOffset)
 
             if (state == JarvisState.IDLE) {
                 resumeWakeWordDetection()
@@ -400,6 +437,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             uiState.typewriterText = ""
             uiState.fullHtmlText = html.ifBlank { textoCompleto }
             showOverlay()
+            syncOverlayTouchable()
             startPanelAutoHideTimer()
             resetWatchdog()
         }
@@ -412,6 +450,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             delay(delayMs)
             if (uiState.showPanel && !uiState.showConversation) {
                 uiState.showPanel = false
+                syncOverlayTouchable()
             }
         }
     }
@@ -436,6 +475,11 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             while (isActive) {
                 delay(WATCHDOG_TIMEOUT_MS)
                 if (uiState.jarvisState != JarvisState.IDLE) {
+                    //  No interrumpir sesiones de Gemini Live
+                    if (controller?.geminiLiveActive == true) {
+                        resetWatchdog()
+                        continue
+                    }
                     NexusLogger.w(TAG, "Watchdog: operación excedió $WATCHDOG_TIMEOUT_MS ms, volviendo a IDLE")
                     mainHandler.post {
                         renderState(JarvisState.IDLE)
@@ -499,6 +543,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
             uiState.fullHtmlText = savedText
             uiState.showPanel = true
             uiState.transcription = prefs.getString("transcription", "") ?: ""
+            syncOverlayTouchable()
             NexusLogger.d(TAG, "Estado restaurado desde SharedPreferences")
         }
         prefs.edit().clear().apply()
@@ -514,7 +559,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
         uiState.clearPanel()
         uiState.showPanel = false
         uiState.applyJarvisState(JarvisState.LISTENING)
-        barState.animateOrbExpansion(2.5f, -80f)
+        syncOverlayTouchable()
         barState.animateWithEnergy(0.7f)
         controller?.detenerSesionCompleta()
         serviceScope.launch {
@@ -554,6 +599,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
 
     private fun hideOverlay() {
         if (!isOverlayReady) return
+        setOverlayTouchable(false)
         composeView?.let {
             it.animate().alpha(0f).setDuration(200).withEndAction {
                 it.visibility = View.GONE
@@ -638,6 +684,7 @@ class JarvisOverlayService : Service(), JarvisUi, PorcupineController {
     override fun setOrbVisibility(visible: Boolean) {
         if (visible) {
             showOverlay()
+            syncOverlayTouchable()
         } else if (!uiState.showMusicResult) {
             hideOverlay()
         }

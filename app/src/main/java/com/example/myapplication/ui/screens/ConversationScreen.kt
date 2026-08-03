@@ -33,13 +33,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.core.voice.JarvisState
-
-// Colores del sistema Nexus
-private val ColorBgDark     = Color(0xFF1C1C1E)
-private val ColorTextMain   = Color(0xFFE8E8F0)
-private val ColorChipBg     = Color(0xFF2C2C3A)
-private val ColorChipBorder = Color(0xFF3A3A50)
-private val ColorCyanNexus  = Color(0xFF4DEEE9)
+import com.example.myapplication.ui.theme.LocalNexusColors
+import com.example.myapplication.ui.theme.NexusTheme
 
 // ─── VISTA INTERNA DE CONVERSACIÓN MODIFICADA ──────────────────────────────
 @Composable
@@ -49,6 +44,7 @@ fun ConversationViewInsideOverlay(
     onMicClick: () -> Unit,
     onPauseClick: () -> Unit
 ) {
+    val c = LocalNexusColors.current
     var inputText by remember { mutableStateOf("") }
     val messages = remember {
         mutableStateListOf(
@@ -69,16 +65,16 @@ fun ConversationViewInsideOverlay(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             IconButton(onClick = onBackClose) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Cerrar", tint = ColorCyanNexus)
+                Icon(Icons.Default.ArrowBack, contentDescription = "Cerrar", tint = c.accentCyan)
             }
             Text(
                 text = "Conversación con Nexus",
-                color = Color.White,
+                color = c.textPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
             IconButton(onClick = {}) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Opciones", tint = Color(0xFF888899))
+                Icon(Icons.Default.MoreVert, contentDescription = "Opciones", tint = c.textTertiary)
             }
         }
 
@@ -95,9 +91,9 @@ fun ConversationViewInsideOverlay(
                     Text(
                         text = "Hoy",
                         modifier = Modifier
-                            .background(ColorChipBg, CircleShape)
+                            .background(c.chipBg, CircleShape)
                             .padding(horizontal = 12.dp, vertical = 4.dp),
-                        color = Color(0xFF888899), fontSize = 11.sp
+                        color = c.textTertiary, fontSize = 11.sp
                     )
                 }
             }
@@ -148,6 +144,7 @@ fun NexusUnifiedBottomBar(
     onMicClick: () -> Unit,
     onPauseClick: () -> Unit
 ) {
+    val c = LocalNexusColors.current
     Surface(
         color = Color.Transparent,
         modifier = Modifier
@@ -158,21 +155,19 @@ fun NexusUnifiedBottomBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ColorBgDark.copy(alpha = 0.9f), CircleShape)
-                .border(1.dp, ColorChipBorder, CircleShape)
+                .background(c.surface.copy(alpha = 0.9f), CircleShape)
+                .border(1.dp, c.border, CircleShape)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Botón Más / Adjuntar (Aquí puedes invocar tu orbe o menú adicional)
-            IconButton(onClick = { /* Acción adicional o animación de Orbe */ }) {
+            IconButton(onClick = { }) {
                 Icon(
                     imageVector = Icons.Default.AddCircle,
                     contentDescription = "Opciones",
-                    tint = ColorCyanNexus
+                    tint = c.accentCyan
                 )
             }
 
-            // Campo de Texto Principal (BasicTextField)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -182,20 +177,19 @@ fun NexusUnifiedBottomBar(
                 if (text.isEmpty()) {
                     Text(
                         text = "Escribe un mensaje...",
-                        color = ColorTextMain.copy(alpha = 0.5f),
+                        color = c.textSecondary.copy(alpha = 0.5f),
                         fontSize = 15.sp
                     )
                 }
                 BasicTextField(
                     value = text,
                     onValueChange = onValueChange,
-                    textStyle = TextStyle(color = ColorTextMain, fontSize = 15.sp),
-                    cursorBrush = SolidColor(ColorCyanNexus),
+                    textStyle = TextStyle(color = c.textPrimary, fontSize = 15.sp),
+                    cursorBrush = SolidColor(c.accentCyan),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            // Controles de Audio Activos (Micrófono y Botón de Pausa opcional si está escuchando)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -205,7 +199,7 @@ fun NexusUnifiedBottomBar(
                         Icon(
                             imageVector = Icons.Default.Pause,
                             contentDescription = "Pausar",
-                            tint = Color.Red
+                            tint = c.accentRed
                         )
                     }
                 }
@@ -214,17 +208,16 @@ fun NexusUnifiedBottomBar(
                     Icon(
                         imageVector = Icons.Default.Mic,
                         contentDescription = "Micrófono",
-                        tint = if (uiState.jarvisState == JarvisState.LISTENING) ColorCyanNexus else ColorTextMain
+                        tint = if (uiState.jarvisState == JarvisState.LISTENING) c.accentCyan else c.textPrimary
                     )
                 }
             }
 
-            // Botón de Enviar (Solo resalta si hay texto o acción)
             Box(
                 modifier = Modifier
                     .size(38.dp)
                     .background(
-                        if (text.isNotBlank()) ColorCyanNexus else ColorChipBg,
+                        if (text.isNotBlank()) c.accentCyan else c.chipBg,
                         CircleShape
                     )
                     .clickable(enabled = text.isNotBlank(), onClick = onSendClick),
@@ -233,7 +226,7 @@ fun NexusUnifiedBottomBar(
                 Icon(
                     imageVector = Icons.Default.Send,
                     contentDescription = "Enviar",
-                    tint = if (text.isNotBlank()) ColorBgDark else ColorTextMain.copy(alpha = 0.4f),
+                    tint = if (text.isNotBlank()) c.surface else c.textSecondary.copy(alpha = 0.4f),
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -256,10 +249,7 @@ fun ConversationViewInsideOverlayPreview() {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF121214) // Color de fondo oscuro a juego con tu overlay
-    ) {
+    NexusTheme {
         ConversationViewInsideOverlay(
             uiState = mockUiState,
             onBackClose = {},
@@ -272,7 +262,6 @@ fun ConversationViewInsideOverlayPreview() {
 @Preview(name = "Nexus Chat - Escuchando (Listening)", showBackground = true, backgroundColor = 0xFF121214)
 @Composable
 fun ConversationViewInsideOverlayListeningPreview() {
-    // Simulamos el estado cuando el micrófono está activo y el asistente escucha
     val mockUiState = remember {
         JarvisOverlayUiState().apply {
             jarvisState = JarvisState.LISTENING
@@ -280,10 +269,7 @@ fun ConversationViewInsideOverlayListeningPreview() {
         }
     }
 
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color(0xFF121214)
-    ) {
+    NexusTheme {
         ConversationViewInsideOverlay(
             uiState = mockUiState,
             onBackClose = {},

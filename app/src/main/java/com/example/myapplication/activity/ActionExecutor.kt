@@ -139,20 +139,12 @@ object ActionExecutor {
             Handler(Looper.getMainLooper()).postDelayed({
                 Log.d("JARVIS_ACTION", " Escribiendo mensaje con Accessibility...")
 
-                // Enviar broadcast para escribir el mensaje y presionar enviar
+                // Enviar broadcast para verificar/escribir el mensaje y presionar enviar
                 val writeIntent = Intent("JARVIS.WRITE_MESSAGE_AND_SEND").apply {
                     putExtra("mensaje", message)
                     setPackage(context.packageName)
                 }
                 context.sendBroadcast(writeIntent)
-
-                // También el método antiguo como fallback
-                val sendIntent = Intent("JARVIS.SEND_CURRENT_MESSAGE").apply {
-                    setPackage(context.packageName)
-                }
-                Handler(Looper.getMainLooper()).postDelayed({
-                    context.sendBroadcast(sendIntent)
-                }, 3000)
 
             }, 2500)
 
@@ -294,6 +286,68 @@ object ActionExecutor {
             Log.e("JARVIS_ACTION", "Error crítico: ${e.message}")
         }
     }
+
+    fun openWhatsAppChat(context: Context, contactName: String) {
+        Log.d("JARVIS_ACTION", " openWhatsAppChat: contacto='$contactName'")
+
+        var contact: ContactsManager.Contact? = null
+        var numero = ""
+        try {
+            contact = ContactsManager.findContact(context, contactName)
+            if (contact == null) {
+                val allContacts = ContactsManager.getAllContacts(context)
+                contact = allContacts.firstOrNull { it.name.lowercase().contains(contactName.lowercase()) }
+                if (contact == null) {
+                    val cleanedName = contactName.replace(Regex("^mi\\s+", RegexOption.IGNORE_CASE), "")
+                    if (cleanedName != contactName) {
+                        contact = allContacts.firstOrNull { it.name.lowercase().contains(cleanedName.lowercase()) }
+                    }
+                }
+            }
+            if (contact != null) {
+                numero = contact.phoneNumber.replace(Regex("[^0-9]"), "")
+                if (numero.startsWith("0")) numero = "593" + numero.substring(1)
+                if (numero.length == 10) numero = "593" + numero.substring(1)
+            }
+        } catch (e: SecurityException) {
+            Log.w("JARVIS_ACTION", "Sin permiso de contactos, usando nombre como está")
+        }
+
+        if (numero.isBlank()) {
+            Log.w("JARVIS_ACTION", " Contacto '$contactName' no encontrado o sin número, abriendo WhatsApp general")
+            speakText(context, "No encontré el contacto $contactName en tu agenda")
+            openApp(context, "com.whatsapp")
+            return
+        }
+
+        // Intentar varios URI schemes para abrir el chat específico
+        val uris = listOf(
+            "https://wa.me/$numero",
+            "https://api.whatsapp.com/send?phone=$numero"
+        )
+        val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+        for (uriStr in uris) {
+            for (pkg in packages) {
+                try {
+                    val intent = Intent(Intent.ACTION_VIEW).apply {
+                        data = Uri.parse(uriStr)
+                        setPackage(pkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    }
+                    context.startActivity(intent)
+                    Log.d("JARVIS_ACTION", "Chat abierto con $pkg via $uriStr para: $numero")
+                    speakText(context, "Abriendo chat de ${contact!!.name} en WhatsApp")
+                    return
+                } catch (_: Exception) { }
+            }
+        }
+
+        // Fallback: abrir WhatsApp sin navegar
+        Log.w("JARVIS_ACTION", "No se pudo navegar al chat, abriendo WhatsApp")
+        openApp(context, "com.whatsapp")
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
 // SPEAK TEXT (envía un mensaje de voz al controlador)
 // ─────────────────────────────────────────────────────────────────────────
@@ -439,7 +493,7 @@ object ActionExecutor {
     // ─────────────────────────────────────────────────────────────────────────
     private fun _ejecutarTapEnviar(context: Context) {
         // Intentar diferentes textos comunes para el botón de enviar
-        val candidatos = listOf("Enviar", "Send", "send", "Enviar mensaje", "", "→", "▶")
+        val candidatos = listOf("Enviar", "Send", "send", "Enviar mensaje", "→", "▶")
 
         val accion = ActionDto(
             tipo = "tap_send_button",

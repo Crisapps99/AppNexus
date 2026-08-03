@@ -26,24 +26,39 @@ object NotificationMemory {
         fun canReply() = replyAction != null && remoteInputKey != null
     }
 
-    private val _list = mutableListOf<NotificationItem>()
-    private const val MAX = 50
-    val all: List<NotificationItem> get() = _list.toList()
     private val notifications = mutableMapOf<String, NotificationItem>()
+    private const val MAX = 50
+    val all: List<NotificationItem> get() = notifications.values.toList()
     // ── Escribir ───────────────────────────────────────────────────
 
-    fun addNotification(item: NotificationItem) {
+    /**
+     * @return true si la notificación es nueva o cambió su contenido.
+     * Los re-posts idénticos (misma key, mismo título y cuerpo) se sobrescriben en silencio.
+     */
+    fun addNotification(item: NotificationItem): Boolean {
+        val prev = notifications[item.sbnKey]
+        val cambio = prev == null || prev.title != item.title || prev.body != item.body
         notifications[item.sbnKey] = item
+        trimToMax()
+        return cambio
     }
 
     fun getNotifications(): List<NotificationItem> {
         return notifications.values.toList()
     }
+
     fun removeNotification(sbnKey: String) {
-        _list.removeAll { it.sbnKey == sbnKey }
+        notifications.remove(sbnKey)
     }
 
-    fun clear() = _list.clear()
+    fun clear() = notifications.clear()
+
+    private fun trimToMax() {
+        val exceso = notifications.size - MAX
+        if (exceso <= 0) return
+        val viejas = notifications.keys.take(exceso)
+        viejas.forEach { notifications.remove(it) }
+    }
 
     // ── Leer ───────────────────────────────────────────────────────
 
@@ -54,7 +69,7 @@ object NotificationMemory {
      */
     fun getLatestFromApp(query: String): NotificationItem? {
         val q = query.lowercase()
-        return _list.firstOrNull {
+        return notifications.values.firstOrNull {
             it.packageName.lowercase().contains(q) ||
                     it.appName.lowercase().contains(q)
         }
@@ -62,7 +77,7 @@ object NotificationMemory {
 
     fun getFromApp(query: String): List<NotificationItem> {
         val q = query.lowercase()
-        return _list.filter {
+        return notifications.values.filter {
             it.packageName.lowercase().contains(q) ||
                     it.appName.lowercase().contains(q)
         }
@@ -77,8 +92,8 @@ object NotificationMemory {
      *  - [Telegram] Canal Noticias: Nuevo artículo (hace 5min)
      */
     fun toContextText(): String {
-        if (_list.isEmpty()) return "Sin notificaciones recientes."
-        return _list.take(15).joinToString("\n") { notif ->
+        if (notifications.isEmpty()) return "Sin notificaciones recientes."
+        return notifications.values.take(15).joinToString("\n") { notif ->
             val diff = System.currentTimeMillis() - notif.timestamp
             val tiempo = when {
                 diff < 60_000        -> "hace ${diff / 1000}s"
@@ -95,14 +110,14 @@ object NotificationMemory {
      * "Tienes 3 notificaciones. WhatsApp: María Cristina. Telegram: 2 mensajes. Gmail: Factura."
      */
     fun toVoiceSummary(): String {
-        if (_list.isEmpty()) return "No tienes notificaciones pendientes."
-        val grouped = _list.groupBy { it.appName }
+        if (notifications.isEmpty()) return "No tienes notificaciones pendientes."
+        val grouped = notifications.values.groupBy { it.appName }
         val resumen = grouped.entries.take(5).joinToString(". ") { (app, items) ->
             val ultimo = items.first()
             if (items.size == 1) "$app: ${ultimo.title}"
             else "$app: ${items.size} notificaciones"
         }
-        return "Tienes ${_list.size} notificaciones. $resumen."
+        return "Tienes ${notifications.size} notificaciones. $resumen."
     }
 
     /**
@@ -110,7 +125,7 @@ object NotificationMemory {
      * El servidor incluye esto para que LLaMA sepa a qué apps puede responder.
      */
     fun getRespondableApps(): List<String> =
-        _list.filter { it.canReply() }
+        notifications.values.filter { it.canReply() }
             .map { it.appName }
             .distinct()
 }

@@ -12,14 +12,8 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalDensity
 import kotlinx.coroutines.isActive
 import kotlin.math.*
-
-
-// Estructuras de datos internas
-private data class RingSegment(
-    val x1: Float, val y1: Float, val x2: Float, val y2: Float,
-    val zMid: Float, val alphaFactor: Float, val baseStrokeWidth: Float,
-    val baseColor: Int, val isRing2: Boolean
-)
+import com.example.myapplication.ui.orbs.core.*
+import com.example.myapplication.utils.ThemeStateManager
 private data class Particle3D(
     val localX: Float, val localY: Float, val localZ: Float,
     val period: Float, val phaseOffset: Float, val size: Float
@@ -34,8 +28,6 @@ private sealed class AtomDrawable(open val z: Float) {
 
 // Clase para agrupar las pinturas y evitar que Compose las recree innecesariamente
 private class OrbPaints {
-    val ring1 = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    val ring2 = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     val ambient = Paint(Paint.ANTI_ALIAS_FLAG)
     val particle = Paint(Paint.ANTI_ALIAS_FLAG)
     val prismCore = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -46,11 +38,19 @@ private class OrbPaints {
     val electronPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 }
 
+private val geminiColors = intArrayOf(
+    android.graphics.Color.parseColor("#4285F4"),
+    android.graphics.Color.parseColor("#5C6BC0"),
+    android.graphics.Color.parseColor("#7E57C2"),
+    android.graphics.Color.parseColor("#64B5F6"),
+    android.graphics.Color.parseColor("#00BCD4"),
+    android.graphics.Color.parseColor("#4285F4")
+)
+
 @Composable
 fun JarvisOrb(
     modifier: Modifier = Modifier,
     energy: Float = 0f,
-    maxRings: Int = 6,
     showLightCore: Boolean = true,
     showParticles: Boolean = true,
     expansionProgress: Float = 0f
@@ -59,7 +59,7 @@ fun JarvisOrb(
     var timeMs by remember { mutableLongStateOf(0L) }
     val particles3D = remember { mutableListOf<Particle3D>() }
     val paints = remember { OrbPaints() }
-    val col00daf3 = android.graphics.Color.parseColor("#00daf3")
+    val isDark = ThemeStateManager.isDarkTheme
 
     // Loop de animación
     LaunchedEffect(Unit) {
@@ -104,109 +104,65 @@ fun JarvisOrb(
             val radius = min(cx, cy) * 0.50f * expScale
             val t = timeMs / 1000.0
 
-            val blobPhase = ((sin(t * 1.0 * 2 * PI / 8.0) + 1.0) / 2.0).toFloat()
-            val inverseBlobPhase = 1f - blobPhase
             val pulseScale = 1f + 0.05f * sin(t * 1.0 * 2 * PI / 4.0).toFloat()
             val rotationY = (t * 22.0).toFloat()
             val rotationX = 14f * sin(t * 1.1).toFloat()
 
             val auraAlpha = (35 + (expansionProgress * 45).toInt()).coerceAtMost(80)
             val auraRadius = radius * (1.5f + expansionProgress * 0.5f)
+            val auraColor = if (isDark) android.graphics.Color.argb(auraAlpha, 66, 133, 244)
+                else android.graphics.Color.argb(auraAlpha, 0, 149, 212)
 
             // 1. Aura Ambiental expandida
             paints.ambient.shader = RadialGradient(cx, cy, auraRadius,
-                intArrayOf(android.graphics.Color.argb(auraAlpha, 0, 218, 243), android.graphics.Color.TRANSPARENT),
+                intArrayOf(auraColor, android.graphics.Color.TRANSPARENT),
                 floatArrayOf(0f, 1f), Shader.TileMode.CLAMP)
             nativeCanvas.drawCircle(cx, cy, auraRadius, paints.ambient)
 
-            val dynamicRings = (maxRings + (expansionProgress * 2).toInt()).coerceAtMost(8)
-
-            // 2. Generar Segmentos de Anillos
-            val allSegments = mutableListOf<RingSegment>()
-            if (dynamicRings >= 1) allSegments += generate3DSegments(cx, cy, radius * 1.06f, inverseBlobPhase, rotationX, rotationY, 0f, (1.2f + expansionProgress * 0.5f) * density, android.graphics.Color.argb((130 + (expansionProgress * 60).toInt()).coerceAtMost(200), 0, 218, 243), true, energy * (1f + expansionProgress), t)
-
-            // Dibujar capas traseras de los anillos externos
-            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid < -2f }, radius, energy * (1f + expansionProgress), paints)
+            // 2. Esfera de puntos girando
+            drawDotSphere(nativeCanvas, cx, cy, radius, timeMs, expansionProgress, density, isDark)
 
             // 3. Núcleo de Luz (más brillante con expansión)
             if (showLightCore) {
                 val coreR = radius * pulseScale * (0.55f + expansionProgress * 0.15f)
                 val coreAlpha = (220 + (expansionProgress * 35).toInt()).coerceAtMost(255)
+                val coreColor = if (isDark) android.graphics.Color.argb(coreAlpha, 66, 133, 244)
+                    else android.graphics.Color.argb(coreAlpha, 0, 149, 212)
                 paints.prismCore.shader = RadialGradient(cx, cy, coreR,
-                    intArrayOf(android.graphics.Color.WHITE, android.graphics.Color.argb(coreAlpha, 0, 218, 243), android.graphics.Color.TRANSPARENT),
+                    intArrayOf(android.graphics.Color.WHITE, coreColor, android.graphics.Color.TRANSPARENT),
                     floatArrayOf(0.0f, 0.25f, 1.0f), Shader.TileMode.CLAMP)
                 nativeCanvas.drawCircle(cx, cy, coreR, paints.prismCore)
             }
 
             // 4. Átomo 3D en el centro
-            drawAtomStructure(nativeCanvas, cx, cy, radius * pulseScale * (2.8f + expansionProgress * 1.2f), rotationX + expansionProgress * 5f, rotationY + expansionProgress * 5f, density, paints, col00daf3, timeMs)
+            drawAtomStructure(nativeCanvas, cx, cy, radius * pulseScale * (2.8f + expansionProgress * 1.2f), rotationX + expansionProgress * 5f, rotationY + expansionProgress * 5f, density, paints, geminiColors[0], timeMs, isDark)
 
-            // 5. Partículas (enjambre exterior)
-            if (showParticles) {
-                drawParticles(nativeCanvas, cx, cy, radius * (1f + expansionProgress * 0.2f), rotationX, rotationY, particles3D, timeMs, density, paints)
+            // 5. Partículas (enjambre exterior) - eliminadas
+
             }
-
-            // Dibujar capas delanteras de los anillos externos
-            drawSegmentsList(nativeCanvas, allSegments.filter { it.zMid >= -2f }, radius, energy * (1f + expansionProgress), paints)
-        }
     }
 }
 
-private fun generate3DSegments(
-    cx: Float, cy: Float, baseRadius: Float, blobPhase: Float,
-    rotX: Float, rotY: Float, spin: Float, strokeWidth: Float, color: Int, isRing2: Boolean, energy: Float, t: Double
-): List<RingSegment> {
-    val points = 80
-    val segments = mutableListOf<RingSegment>()
-    val rY = Math.toRadians(rotY.toDouble()).toFloat()
-    val rX = Math.toRadians(rotX.toDouble()).toFloat()
-    val rS = Math.toRadians(spin.toDouble()).toFloat()
-    val rBase = baseRadius * (1f + energy * 0.25f)
-
-    val px = FloatArray(points + 1)
-    val py = FloatArray(points + 1)
-    val pz = FloatArray(points + 1)
-//
-//    for (i in 0..points) {
-//        val angle = i.toFloat() / points * 2 * PI.toFloat()
-////        val rOrg = rBase * (1f + (0.12f * sin(3.0 * angle).toFloat() + 0.08f * cos(2.0 * angle).toFloat())) * (1f - blobPhase) +
-////                rBase * (1f + (0.10f * sin(2.0 * angle + PI).toFloat() + 0.10f * cos(3.0 * angle).toFloat())) * blobPhase
-//
-////        val r = rOrg // Aquí podrías añadir ondas adicionales
-////        val lx = r * cos(angle + rS)
-////        val ly = r * sin(angle + rS)
-//
-////        val ryX = lx * cos(rY)
-////        val ryZ = lx * sin(rY)
-////        val fX = ryX
-////        val fY = ly * cos(rX) - ryZ * sin(rX)
-////        val fZ = ly * sin(rX) + ryZ * cos(rX)
-////
-////        val pers = (baseRadius * 2.5f) / (baseRadius * 2.5f - fZ)
-////        px[i] = cx + fX * pers
-////        py[i] = cy + fY * pers
-////        pz[i] = fZ
-//    }
-
-    for (i in 0 until points) {
-        val zMid = (pz[i] + pz[i+1]) / 2f
-        segments.add(RingSegment(px[i], py[i], px[i+1], py[i+1], zMid, ((zMid / baseRadius + 1f) / 2f).coerceIn(0.1f, 1f), strokeWidth, color, isRing2))
+private fun drawDotSphere(canvas: Canvas, cx: Float, cy: Float, baseRadius: Float, timeMs: Long, expansionProgress: Float, density: Float, dark: Boolean) {
+    val t = timeMs / 1000.0
+    val yaw = (t * 0.5).toFloat()
+    val tilt = 0.3f
+    val R = baseRadius * (1.5f + expansionProgress * 0.3f)
+    val pt = makeProj(yaw, tilt, cx, cy, 1f)
+    val rs = radiusScale(R * 2f, 0.6f)
+    val dots = mutableListOf<Dot>()
+    val n = 150
+    for (i in 0 until n) {
+        val d = fibDir(i, n)
+        val (px, py, z) = pt(d[0] * R, d[1] * R, d[2] * R)
+        val depth = (z / R + 1f) / 2f
+        dots.add(Dot(px, py, z, 3.0f * rs, 0.90f, 0.3f + 0.5f * depth))
     }
-    return segments
-}
-
-private fun drawSegmentsList(canvas: Canvas, segments: List<RingSegment>, radius: Float, energy: Float, paints: OrbPaints) {
-    for (seg in segments) {
-        val p = if (seg.isRing2) paints.ring2 else paints.ring1
-        p.strokeWidth = seg.baseStrokeWidth * (1f + energy * 2f)
-        p.color = seg.baseColor
-        p.alpha = (seg.alphaFactor * 255).toInt()
-        canvas.drawLine(seg.x1, seg.y1, seg.x2, seg.y2, p)
-    }
+    paintDots(canvas, dots, dark, 0.3f)
 }
 
 // Función para dibujar el átomo 3D en el centro
-private fun drawAtomStructure(canvas: Canvas, cx: Float, cy: Float, r: Float, rotX: Float, rotY: Float, density: Float, paints: OrbPaints, color: Int, timeMs: Long) {
+private fun drawAtomStructure(canvas: Canvas, cx: Float, cy: Float, r: Float, rotX: Float, rotY: Float, density: Float, paints: OrbPaints, color: Int, timeMs: Long, dark: Boolean) {
     val rY = Math.toRadians(rotY.toDouble()).toFloat()
     val rX = Math.toRadians(rotX.toDouble()).toFloat()
 
@@ -220,12 +176,12 @@ private fun drawAtomStructure(canvas: Canvas, cx: Float, cy: Float, r: Float, ro
 
     // Configurar pintura para los electrones
     paints.electronPaint.style = Paint.Style.FILL
-    paints.electronPaint.color = Color.WHITE // Color de las perlitas
     paints.electronPaint.alpha = 255
-    val electronRadius = 1.8f * density // Tamaño de las perlitas
+    paints.electronPaint.color = android.graphics.Color.TRANSPARENT
+    val electronRadius = 2.8f * density // Tamaño de las perlitas
 
     // 1. Núcleo Wireframe (Octaedro pequeño)
-    val nucleusRadius = r * 0.15f // Pequeño núcleo central
+    val nucleusRadius = r * 0.35f
     val nucleusVertices = arrayOf(
         Point3D(0f, -nucleusRadius, 0f), Point3D(0f, nucleusRadius, 0f),
         Point3D(-nucleusRadius, 0f, 0f), Point3D(nucleusRadius, 0f, 0f),
@@ -257,49 +213,14 @@ private fun drawAtomStructure(canvas: Canvas, cx: Float, cy: Float, r: Float, ro
         atomElements.add(AtomDrawable.Line(nucleusScreenX[a], nucleusScreenY[a], nucleusScreenX[b], nucleusScreenY[b], zMid))
     }
 
-    // 2. Órbitas (Anillos) Wireframe
+    // 2. Órbitas (solo se conservan los electrones; se quitan las líneas wireframe azules)
     val numOrbitals = 4
     val orbitalPeriods = arrayOf(2500f, 3100f, 4000f, 4900f) // Periodos de los electrones
-    val numLinePoints = 40 // Puntos para el ring wireframe
     for (i in 0 until numOrbitals) {
         val orbitR = r * (0.6f + i * 0.1f) // Radios crecientes
         // Ángulos de inclinación para cada órbita
         val orbitalTiltX = Math.toRadians((if (i % 2 == 0) 45.0 else -45.0) + (i * 20.0)).toFloat()
         val orbitalTiltY = Math.toRadians((if (i < 2) 30.0 else -30.0) + (i * 15.0)).toFloat()
-
-        // Generar puntos proyectados de la órbita (wireframe ring)
-        val ringPx = FloatArray(numLinePoints + 1)
-        val ringPy = FloatArray(numLinePoints + 1)
-        val ringPz = FloatArray(numLinePoints + 1)
-        for (j in 0..numLinePoints) {
-            val angle = j.toFloat() / numLinePoints * 2 * PI.toFloat()
-            // Local a orbital plane
-            var lx = orbitR * cos(angle)
-            var ly = 0f
-            var lz = orbitR * sin(angle)
-            // Tilted to global space
-            val tyX = lx
-            val tyY = ly * cos(orbitalTiltX) - lz * sin(orbitalTiltX)
-            val tyZ = ly * sin(orbitalTiltX) + lz * cos(orbitalTiltX)
-            lx = tyX * cos(orbitalTiltY) - tyZ * sin(orbitalTiltY)
-            ly = tyY
-            lz = tyX * sin(orbitalTiltY) + tyZ * cos(orbitalTiltY)
-            // Global rotation
-            val ryX = lx * cos(rY) - lz * sin(rY)
-            val ryZ = lx * sin(rY) + lz * cos(rY)
-            val fY = ly * cos(rX) - ryZ * sin(rX)
-            val fZ = ly * sin(rX) + ryZ * cos(rX)
-            ringPz[j] = fZ
-            // Perspectiva
-            val pers = persCenterZ / (persCenterZ - fZ)
-            ringPx[j] = cx + ryX * pers
-            ringPy[j] = cy + fY * pers
-        }
-        // Añadir segmentos de la órbita wireframe
-        for (j in 0 until numLinePoints) {
-            val zMid = (ringPz[j] + ringPz[j+1]) / 2f
-            atomElements.add(AtomDrawable.Line(ringPx[j], ringPy[j], ringPx[j+1], ringPy[j+1], zMid))
-        }
 
         // 3. Electron Moving (Perlita dando vueltas)
         val electronPhase = (timeMs / orbitalPeriods[i]) * 2 * PI.toFloat() // Posición en la órbita
@@ -332,7 +253,7 @@ private fun drawAtomStructure(canvas: Canvas, cx: Float, cy: Float, r: Float, ro
     }
 }
 
-private fun drawParticles(canvas: Canvas, cx: Float, cy: Float, r: Float, rotX: Float, rotY: Float, particles: List<Particle3D>, time: Long, density: Float, paints: OrbPaints) {
+private fun drawParticles(canvas: Canvas, cx: Float, cy: Float, r: Float, rotX: Float, rotY: Float, particles: List<Particle3D>, time: Long, density: Float, paints: OrbPaints, dark: Boolean) {
     val rY = Math.toRadians(rotY.toDouble()).toFloat()
     val rX = Math.toRadians(rotX.toDouble()).toFloat()
     particles.forEach { p ->
@@ -344,9 +265,9 @@ private fun drawParticles(canvas: Canvas, cx: Float, cy: Float, r: Float, rotX: 
         val fY = ly * cos(rX) - ryZ * sin(rX)
         val fZ = ly * sin(rX) + ryZ * cos(rX)
         val pers = (r * 2.5f) / (r * 2.5f - fZ)
-        paints.particle.color = Color.WHITE
-        paints.particle.alpha = 150
+        val ci = (((p.localX * 7 + p.localY * 13).toInt() % geminiColors.size) + geminiColors.size) % geminiColors.size
+        paints.particle.color = geminiColors[ci]
+        paints.particle.alpha = 200
         canvas.drawCircle(cx + ryX * pers, cy + fY * pers, p.size, paints.particle)
     }
 }
-

@@ -24,6 +24,8 @@ import androidx.compose.ui.text.TextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.myapplication.ui.theme.LocalNexusColors
+import com.example.myapplication.ui.theme.NexusTheme
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -34,13 +36,14 @@ import java.util.concurrent.TimeUnit
 class PreviewActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { PreviewScreen() }
+        setContent { NexusTheme { PreviewScreen() } }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PreviewScreen() {
+    val nexusColors = LocalNexusColors.current
     val uiState  = remember { JarvisOverlayUiState() }
     val barState = remember { ListeningBarState() }
     var searchQuery by remember { mutableStateOf("") }
@@ -83,7 +86,7 @@ private fun PreviewScreen() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0A0F))
+            .background(nexusColors.background)
             .padding(16.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -91,7 +94,7 @@ private fun PreviewScreen() {
         // ─── TÍTULO ───
         Text(
             " Vista Previa - Barra Nexus",
-            color = Color.White,
+            color = nexusColors.textPrimary,
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.padding(bottom = 8.dp)
         )

@@ -105,13 +105,47 @@ class GeminiLiveSdkClient(
     private val procesarAccionFunction = FunctionDeclaration(
         name = "procesar_accion_backend",
         description = "Ejecuta acciones en el dispositivo Android: abrir apps, llamadas, " +
-                "mensajes WhatsApp/Telegram/SMS, reproducir música/YouTube, navegación GPS, " +
+                "mensajes WhatsApp/Telegram/SMS, escribir texto en campos, reproducir música/YouTube, navegación GPS, " +
                 "ajustes del sistema, y cualquier otra acción que implique interactuar con el teléfono. " +
-                "Úsala SIEMPRE que el usuario pida algo que no sea conversación pura.",
+                "Úsala SIEMPRE que el usuario pida algo que no sea conversación pura.\n\n" +
+                "RECOMENDACIONES Y LUGARES: también úsala cuando el usuario pida recomendaciones de " +
+                "restaurantes, hoteles, cafeterías, bares, farmacias, lugares cercanos, " +
+                "\"dónde comer\", \"qué hay cerca\", \"lugares para visitar\", o cualquier búsqueda " +
+                "de lugares o establecimientos cercanos.",
         parameters = mapOf(
             "comando" to Schema.string(
-                description = "Resumen corto en lenguaje natural de la acción. " +
-                        "Ej: 'abrir facebook', 'enviar whatsapp a Juan diciendo hola', 'subir volumen'"
+                description = "Resumen corto en lenguaje natural de la acción o consulta. " +
+                        "Ej: 'abrir facebook', 'recomiéndame restaurantes cercanos', " +
+                        "'dónde hay una farmacia', 'busca hoteles cerca'"
+            )
+        )
+    )
+
+    private val buscarEnWebFunction = FunctionDeclaration(
+        name = "buscar_en_web",
+        description = "Busca información actualizada en internet. " +
+                "Úsala cuando el usuario pregunte sobre noticias, datos actuales, " +
+                "información general, precios, definiciones, o cualquier cosa que requiera " +
+                "información actualizada de la web. NO la uses para recomendaciones de lugares " +
+                "cercanos (usa procesar_accion_backend para eso).",
+        parameters = mapOf(
+            "consulta" to Schema.string(
+                description = "La consulta de búsqueda exacta en lenguaje natural. " +
+                        "Ej: 'últimas noticias de inteligencia artificial', 'precio del dólar hoy', " +
+                        "'quién ganó el partido de ayer'"
+            )
+        )
+    )
+
+    private val consultarClimaFunction = FunctionDeclaration(
+        name = "consultar_clima",
+        description = "Obtiene el clima actual y pronóstico para una ciudad. " +
+                "Úsala cuando el usuario pregunte sobre el tiempo, temperatura, " +
+                "clima, lluvia, etc. en alguna ubicación.",
+        parameters = mapOf(
+            "ciudad" to Schema.string(
+                description = "Nombre de la ciudad para consultar el clima. " +
+                        "Ej: 'Bogotá', 'Ciudad de México', 'Madrid'"
             )
         )
     )
@@ -119,11 +153,16 @@ class GeminiLiveSdkClient(
     private val systemInstruction = content {
         text(
             "Eres Nexus, un asistente de voz en español. Responde breve y naturalmente.\n\n" +
-                    "REGLA CRÍTICA: Cuando el usuario pida abrir una app, llamar a alguien, " +
-                    "enviar mensajes, reproducir música, navegar, o CUALQUIER acción en el dispositivo, " +
-                    "llam" +
-                    "a INMEDIATAMENTE a 'procesar_accion_backend' SIN pedir confirmación. " +
-                    "El parámetro 'comando' es texto plano corto, NO JSON, NO transcripción literal."
+                    "Tienes tres herramientas:\n" +
+                    "1. 'procesar_accion_backend' — para abrir apps, llamar, enviar mensajes, " +
+                    "escribir texto en campos, abrir chats de WhatsApp, reproducir música, navegar, " +
+                    "recomendaciones de lugares cercanos. " +
+                    "Úsala para CUALQUIER acción en el dispositivo.\n" +
+                    "2. 'buscar_en_web' — para buscar información actualizada en internet, " +
+                    "noticias, datos, precios, etc.\n" +
+                    "3. 'consultar_clima' — para obtener el clima de una ciudad.\n\n" +
+                    "Cuando el usuario pida una acción en el dispositivo, llama INMEDIATAMENTE " +
+                    "a 'procesar_accion_backend' SIN pedir confirmación."
         )
     }
 
@@ -134,16 +173,19 @@ class GeminiLiveSdkClient(
         generationConfig = liveGenerationConfig {
             responseModality = ResponseModality.AUDIO
             speechConfig = SpeechConfig(voice = Voice("Charon"))
-            // Habilitar transcripciones de entrada para mostrar en UI
             inputAudioTranscription = AudioTranscriptionConfig()
         },
         systemInstruction = systemInstruction,
-        tools = listOf(Tool.functionDeclarations(listOf(procesarAccionFunction)))
+        tools = listOf(Tool.functionDeclarations(listOf(
+            procesarAccionFunction,
+            buscarEnWebFunction,
+            consultarClimaFunction
+        )))
     )
 
     // ── Conexión ──────────────────────────────────────────────────────────
 
-    suspend fun connect() {
+    suspend fun connect(autoStartAudio: Boolean = true) {
         if (liveSession != null) {
             Log.w(TAG, "Sesión ya activa, ignorando connect()")
             return
@@ -156,9 +198,8 @@ class GeminiLiveSdkClient(
             val session = createModel().connect()
             liveSession = session
             _connectionState.value = SdkConnectionState.Connected
-            Log.d(TAG, "✅ LiveSession creada, iniciando audio...")
-
-            startAudioJob(session)
+            Log.d(TAG, "✅ LiveSession creada" + if (autoStartAudio) ", iniciando audio..." else " (precalentada, sin audio)")
+            if (autoStartAudio) startAudioJob(session)
 
         } catch (e: Exception) {
             Log.e(TAG, "❌ Error en connect(): ${e.message}", e)
@@ -166,9 +207,43 @@ class GeminiLiveSdkClient(
             liveSession = null
             _sessionLost.emit(Unit)
         }
+
     }
+    fun estaPrecalentado(): Boolean = liveSession != null && audioJob == null
 
     // ── Tool calls ────────────────────────────────────────────────────────
+
+    /**
+     * Ejecuta una búsqueda en Tavily y devuelve el resultado como texto.
+     */
+    private suspend fun ejecutarBusquedaWeb(consulta: String): String {
+        return try {
+            val resultado = com.example.myapplication.core.integrations.TavilySearchService.search(consulta)
+            if (resultado.isNotBlank()) resultado else "No encontré información sobre '$consulta'."
+        } catch (e: Exception) {
+            Log.e(TAG, "Error en búsqueda web: ${e.message}")
+            "No pude realizar la búsqueda en este momento."
+        }
+    }
+
+    /**
+     * Consulta el clima usando wttr.in.
+     */
+    private suspend fun ejecutarConsultaClima(ciudad: String): String {
+        return try {
+            val url = "https://wttr.in/${java.net.URLEncoder.encode(ciudad, "UTF-8")}?format=%C+%t+%w+%h"
+            val request = okhttp3.Request.Builder()
+                .url(url)
+                .header("Accept-Language", "es")
+                .build()
+            val response = okhttp3.OkHttpClient().newCall(request).execute()
+            val body = response.body?.string()?.trim() ?: ""
+            if (body.isNotBlank()) "El clima en $ciudad: $body" else "No pude obtener el clima de $ciudad."
+        } catch (e: Exception) {
+            Log.e(TAG, "Error consultando clima: ${e.message}")
+            "No pude consultar el clima en este momento."
+        }
+    }
 
     /**
      * Handler NO suspend requerido por el SDK.
@@ -177,21 +252,32 @@ class GeminiLiveSdkClient(
      * por eso no acepta suspend — runBlocking crea un coroutine bloqueante ahí mismo.
      */
     private fun buildFunctionCallHandler(): (FunctionCallPart) -> FunctionResponsePart = { call ->
-        val comando = (call.args["comando"] as? JsonPrimitive)?.content ?: ""
         val callId = call.id ?: "id_${System.currentTimeMillis()}"
+        Log.d(TAG, "🔧 Tool call: '${call.name}' id=$callId")
 
-        Log.d(TAG, "🔧 Tool call: '$comando' id=$callId")
-
-        // Emitir evento y esperar respuesta — runBlocking bloquea el hilo del SDK
-        // hasta que JarvisVoiceController llame sendToolResponse()
         val result = runBlocking {
-            // Notificar a JarvisVoiceController
-            _toolCallReceived.emit(ToolCallEvent(comando, callId))
-
-            // Esperar resultado con timeout
-            withTimeoutOrNull(TOOL_TIMEOUT_MS) {
-                toolResponseChannel.receive()
-            } ?: ToolCallResult("El servidor tardó demasiado, intenta de nuevo.", success = false)
+            when (call.name) {
+                "buscar_en_web" -> {
+                    val consulta = (call.args["consulta"] as? JsonPrimitive)?.content ?: ""
+                    Log.d(TAG, "Búsqueda web: '$consulta'")
+                    val respuesta = ejecutarBusquedaWeb(consulta)
+                    ToolCallResult(respuesta, success = true)
+                }
+                "consultar_clima" -> {
+                    val ciudad = (call.args["ciudad"] as? JsonPrimitive)?.content ?: ""
+                    Log.d(TAG, "Consulta clima: '$ciudad'")
+                    val respuesta = ejecutarConsultaClima(ciudad)
+                    ToolCallResult(respuesta, success = true)
+                }
+                else -> {
+                    val comando = (call.args["comando"] as? JsonPrimitive)?.content ?: ""
+                    Log.d(TAG, "Tool call procesar_accion_backend: '$comando' id=$callId")
+                    _toolCallReceived.emit(ToolCallEvent(comando, callId))
+                    withTimeoutOrNull(TOOL_TIMEOUT_MS) {
+                        toolResponseChannel.receive()
+                    } ?: ToolCallResult("El servidor tardó demasiado, intenta de nuevo.", success = false)
+                }
+            }
         }
 
         Log.d(TAG, "📤 FunctionResponsePart: success=${result.success} msg=${result.mensaje}")
