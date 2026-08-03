@@ -6,68 +6,93 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
-import com.example.myapplication.service.MyAccessibilityService
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 
-data class LoginState(
-    val micOk: Boolean = false,
-    val overlayOk: Boolean = false,
-    val accessOk: Boolean = false,
-    val notifyOk: Boolean = false,
-    val contactsOk: Boolean = false,
-    val phoneOk: Boolean = false,
-    val cameraOk: Boolean = false,
-    val canContinue: Boolean = false,
-    val locationOk: Boolean = false,
+enum class OnboardingStep {
+    WELCOME,
+    MIC,
+    OVERLAY_ACCESS,
+    OPTIONAL_PERMISSIONS,
+    COMPLETE
+}
+
+data class PermissionItem(
+    val title: String,
+    val description: String,
+    val isGranted: Boolean = false
 )
 
 class PassVm : ViewModel() {
-    private val _state = MutableStateFlow(LoginState())
-    val state: StateFlow<LoginState> = _state.asStateFlow()
+
+    var currentStep by mutableStateOf(OnboardingStep.WELCOME)
+        private set
+
+    var micGranted by mutableStateOf(false)
+        private set
+    var overlayGranted by mutableStateOf(false)
+        private set
+    var accessGranted by mutableStateOf(false)
+        private set
+    var notifyGranted by mutableStateOf(false)
+        private set
+    var contactsGranted by mutableStateOf(false)
+        private set
+    var phoneGranted by mutableStateOf(false)
+        private set
+    var cameraGranted by mutableStateOf(false)
+        private set
+    var locationGranted by mutableStateOf(false)
+        private set
+
+    val canContinue: Boolean
+        get() = micGranted
+
+    val canSkipStep: Boolean
+        get() = currentStep != OnboardingStep.MIC
+
+    fun nextStep() {
+        currentStep = when (currentStep) {
+            OnboardingStep.WELCOME -> OnboardingStep.MIC
+            OnboardingStep.MIC -> OnboardingStep.OVERLAY_ACCESS
+            OnboardingStep.OVERLAY_ACCESS -> OnboardingStep.OPTIONAL_PERMISSIONS
+            OnboardingStep.OPTIONAL_PERMISSIONS -> OnboardingStep.COMPLETE
+            OnboardingStep.COMPLETE -> OnboardingStep.COMPLETE
+        }
+    }
+
+    fun skipStep() {
+        if (canSkipStep) nextStep()
+    }
+
+    fun finish() {
+        currentStep = OnboardingStep.COMPLETE
+    }
 
     fun checkPermissions(context: Context) {
-        val mic = hasPerm(context, Manifest.permission.RECORD_AUDIO)
-        val overlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(context) else true
-        val access = isAccessEnabled(context)
-        val notify = isNotifyEnabled(context)
-        val contacts = hasPerm(context, Manifest.permission.READ_CONTACTS)
-        val phone = hasPerm(context, Manifest.permission.CALL_PHONE)
-        val camera = hasPerm(context, Manifest.permission.CAMERA)
-        val location = hasPerm(context, Manifest.permission.ACCESS_FINE_LOCATION)
-
-        val allReady = mic && overlay && access && notify && contacts && phone && camera
-
-        _state.update { it.copy(
-            micOk = mic,
-            overlayOk = overlay,
-            accessOk = access,
-            notifyOk = notify,
-            contactsOk = contacts,
-            phoneOk = phone,
-            cameraOk = camera,
-            locationOk = location,
-            canContinue = allReady
-        )}
+        micGranted = hasPerm(context, Manifest.permission.RECORD_AUDIO)
+        overlayGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
+            Settings.canDrawOverlays(context) else true
+        accessGranted = isAccessEnabled(context)
+        notifyGranted = isNotifyEnabled(context)
+        contactsGranted = hasPerm(context, Manifest.permission.READ_CONTACTS)
+        phoneGranted = hasPerm(context, Manifest.permission.CALL_PHONE)
+        cameraGranted = hasPerm(context, Manifest.permission.CAMERA)
+        locationGranted = hasPerm(context, Manifest.permission.ACCESS_FINE_LOCATION)
     }
-    fun checkLocationPermission(context: Context): Boolean {
-        val location = hasPerm(context, Manifest.permission.ACCESS_FINE_LOCATION)
-        _state.update { it.copy(locationOk = location) }
-        return location
-    }
+
     private fun hasPerm(context: Context, p: String) =
         ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
     private fun isAccessEnabled(context: Context): Boolean {
-        val expected = ComponentName(context, MyAccessibilityService::class.java).flattenToString()
-        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        val expected = ComponentName(context, com.example.myapplication.service.MyAccessibilityService::class.java)
+            .flattenToString()
+        val enabled = Settings.Secure.getString(context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
         return enabled.split(':').any { it.equals(expected, ignoreCase = true) }
     }
 

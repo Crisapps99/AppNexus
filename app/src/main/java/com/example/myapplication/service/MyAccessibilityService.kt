@@ -17,7 +17,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.myapplication.activity.ActionExecutor
 import com.example.myapplication.api.ActionDto
-import com.example.myapplication.api.ReporteFeedback
+//import com.example.myapplication.api.ReporteFeedback
 import com.example.myapplication.api.RetrofitClient
 import com.example.myapplication.core.memory.NotificationMemory
 import com.example.myapplication.model.ScreenElement
@@ -56,7 +56,7 @@ class MyAccessibilityService : AccessibilityService() {
 
     private var lastSnapshot: ScreenSnapshot? = null
     private var lastSnapshotTime: Long = 0
-    private val CACHE_DURATION = 2000L
+    private val CACHE_DURATION = 3000L
     private var snapshotJob: Job? = null
     private var lastFingerprint: String = ""
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -255,12 +255,35 @@ class MyAccessibilityService : AccessibilityService() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == "JARVIS.SEND_CURRENT_MESSAGE") {
                 Log.d(TAG, " Recibido SEND_CURRENT_MESSAGE, presionando botón enviar")
+                // Modo compacto: ocultar barra, solo orb, mientras se envía
+                sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                    putExtra("compact", true)
+                    setPackage(packageName)
+                })
                 presionarBotonEnviar()
+                handler.postDelayed({
+                    sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                        putExtra("compact", false)
+                        setPackage(packageName)
+                    })
+                }, 1500)
             }
         }
     }
     // MyAccessibilityService.kt - NUEVA FUNCIÓN
     private fun escribirMensajeYEnviar(mensaje: String) {
+        // Modo compacto: ocultar barra, solo orb, mientras se escribe y envía
+        sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+            putExtra("compact", true)
+            setPackage(packageName)
+        })
+        // Restaurar barra al terminar el flujo (escritura + 500ms + envío)
+        handler.postDelayed({
+            sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                putExtra("compact", false)
+                setPackage(packageName)
+            })
+        }, 4000)
         handler.postDelayed({
             val root = rootInActiveWindow
             if (root == null) {
@@ -308,11 +331,16 @@ class MyAccessibilityService : AccessibilityService() {
                 // 2. Dar foco al campo
                 campoTexto.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
 
-                // 3. Escribir el mensaje
-                val args = Bundle()
-                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, mensaje)
-                campoTexto.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-                Log.d(TAG, " Mensaje escrito: '$mensaje'")
+                // 3. Si el mensaje ya está escrito (wa.me lo deja en el campo), no reescribir
+                val textoActual = campoTexto.text?.toString()?.trim() ?: ""
+                if (textoActual != mensaje.trim()) {
+                    val args = Bundle()
+                    args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, mensaje)
+                    campoTexto.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    Log.d(TAG, " Mensaje escrito: '$mensaje'")
+                } else {
+                    Log.d(TAG, " Mensaje ya escrito en el campo, solo enviando")
+                }
 
                 // 4. Presionar el botón "Enviar"
                 handler.postDelayed({
@@ -410,12 +438,22 @@ class MyAccessibilityService : AccessibilityService() {
         }
     }
     // MyAccessibilityService.kt - MEJORAR presionarBotonEnviar()
+    // ── Raíz de la app activa (excluye el overlay de Nexus) ───────────────
+    private fun rootAppActiva(): AccessibilityNodeInfo? {
+        try {
+            windows
+                .mapNotNull { it.root }
+                .firstOrNull { it.packageName?.toString() != packageName }
+                ?.let { return it }
+        } catch (_: Exception) {}
+        return rootInActiveWindow
+    }
     private fun presionarBotonEnviar() {
         handler.postDelayed({
             val root = rootInActiveWindow ?: return@postDelayed
 
-            // Candidatos de texto para el botón
-            val candidatos = listOf("Enviar", "Send", "send", "Enviar mensaje", "", "→", "▶", "")
+            // Candidatos de texto para el botón (SIN vacíos: "" matchea burbujas del chat y abre "reenviar")
+            val candidatos = listOf("Enviar", "Send", "send", "Enviar mensaje", "→", "▶")
 
             // IDs de WhatsApp
             val ids = listOf(
@@ -424,22 +462,19 @@ class MyAccessibilityService : AccessibilityService() {
                 "com.whatsapp:id/entry_send"
             )
 
+            // Zona del composer: el botón enviar siempre está en la parte inferior
+            val metrics = resources.displayMetrics
+            val minY = metrics.heightPixels * 0.7f
+
             var nodoEncontrado: AccessibilityNodeInfo? = null
 
-            // 1. Buscar por texto
-            for (candidato in candidatos) {
-                nodoEncontrado = encontrarNodoPorTexto(root, candidato)
-                if (nodoEncontrado != null) {
-                    Log.d(TAG, " Botón por texto: '$candidato'")
-                    break
-                }
-            }
-
-            // 2. Buscar por ID
-            if (nodoEncontrado == null) {
-                for (id in ids) {
-                    val nodos = root.findAccessibilityNodeInfosByViewId(id)
-                    if (nodos.isNotEmpty()) {
+            // 1. Buscar por ID (lo más confiable en WhatsApp)
+            for (id in ids) {
+                val nodos = root.findAccessibilityNodeInfosByViewId(id)
+                if (nodos.isNotEmpty()) {
+                    val b = Rect()
+                    nodos[0].getBoundsInScreen(b)
+                    if (b.centerY() >= minY) {
                         nodoEncontrado = nodos[0]
                         Log.d(TAG, " Botón por ID: $id")
                         break
@@ -447,14 +482,15 @@ class MyAccessibilityService : AccessibilityService() {
                 }
             }
 
-            // 3. Buscar por descripción
+            // 2. Buscar por descripción (solo en zona del composer)
             if (nodoEncontrado == null) {
                 fun buscarPorDesc(nodo: AccessibilityNodeInfo?): Boolean {
                     if (nodo == null) return false
                     val desc = nodo.contentDescription?.toString()?.lowercase() ?: ""
-                    if (desc.contains("enviar") || desc.contains("send") ||
-                        desc.contains("enviar mensaje")) {
-                        if (nodo.isClickable) {
+                    if (desc == "enviar" || desc == "send" || desc.contains("enviar mensaje")) {
+                        val b = Rect()
+                        nodo.getBoundsInScreen(b)
+                        if (nodo.isClickable && b.centerY() >= minY) {
                             nodoEncontrado = nodo
                             Log.d(TAG, " Botón por descripción: '$desc'")
                             return true
@@ -466,6 +502,22 @@ class MyAccessibilityService : AccessibilityService() {
                     return false
                 }
                 buscarPorDesc(root)
+            }
+
+            // 3. Buscar por texto (solo en zona del composer)
+            if (nodoEncontrado == null) {
+                for (candidato in candidatos) {
+                    val nodo = encontrarNodoPorTexto(root, candidato)
+                    if (nodo != null) {
+                        val b = Rect()
+                        nodo.getBoundsInScreen(b)
+                        if (b.centerY() >= minY) {
+                            nodoEncontrado = nodo
+                            Log.d(TAG, " Botón por texto: '$candidato'")
+                            break
+                        }
+                    }
+                }
             }
 
             // 4. Si encontramos el botón, hacer clic
@@ -489,7 +541,6 @@ class MyAccessibilityService : AccessibilityService() {
             } else {
                 // 5. Último recurso: tap en zona inferior derecha
                 Log.w(TAG, " No se encontró botón enviar, tap en zona inferior derecha")
-                val metrics = resources.displayMetrics
                 val x = metrics.widthPixels * 0.85f
                 val y = metrics.heightPixels * 0.9f
                 tapCoordenadas(mapOf("x" to x, "y" to y))
@@ -609,9 +660,11 @@ class MyAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         )
         if (eventType in eventosClave) {
+            val now = System.currentTimeMillis()
+            if (now - lastSnapshotTime < CACHE_DURATION) return
             snapshotJob?.cancel()
             snapshotJob = serviceScope.launch {
-                delay(1000L)
+                delay(1200L)
                 if (rootInActiveWindow != null) {
                     actualizarSnapDePantalla()
                     com.example.myapplication.core.memory.ScreenMemory.lastSnapshot = lastSnapshot
@@ -761,6 +814,7 @@ class MyAccessibilityService : AccessibilityService() {
 
         currentIndex = 0
         retryCount = 0
+        accionGlobalExitosa = true
 
         if (currentActions.isNullOrEmpty()) {
             Log.w(TAG, "║  currentActions es null o vacío — actualizando snapshot")
@@ -772,10 +826,17 @@ class MyAccessibilityService : AccessibilityService() {
             handler.post(stepRunnable)
         }
     }
+    private data class AccionCola(
+        val actions: List<ActionDto>,
+        val commandId: String?
+    )
+    private val colaAcciones = ArrayDeque<AccionCola>()
+    private var commandIdActual: String? = null
 
     private var currentActions: List<ActionDto>? = null
     private var currentIndex = 0
     private var retryCount = 0
+    private var accionGlobalExitosa = true
 // En MyAccessibilityService.kt
 
     private fun iniciarPantallaDivididaUnificado(pkg1: String, pkg2: String) {
@@ -822,7 +883,13 @@ class MyAccessibilityService : AccessibilityService() {
         override fun run() {
             val actions = currentActions ?: return
             if (currentIndex >= actions.size) {
-                Log.d(TAG, " Todas las acciones completadas (${currentIndex}/${actions.size})")
+                Log.d(TAG, " Todas las acciones completadas (${currentIndex}/${actions.size}) - exito=$accionGlobalExitosa")
+                val resultIntent = Intent("JARVIS.ACTION_RESULT").apply {
+                    putExtra("success", accionGlobalExitosa)
+                    putExtra("actions_count", actions.size)
+                    setPackage(packageName)
+                }
+                sendBroadcast(resultIntent)
                 currentActions = null
                 return
             }
@@ -1812,6 +1879,15 @@ class MyAccessibilityService : AccessibilityService() {
                     waitTime = 2000L
                     exitoAccion = true
                 }
+                "open_whatsapp_chat" -> {
+                    val contact = accion.params?.get("contact") as? String ?: ""
+                    Log.d(TAG, "│  open_whatsapp_chat: '$contact'")
+                    if (contact.isNotBlank()) {
+                        ActionExecutor.openWhatsAppChat(this@MyAccessibilityService, contact)
+                    }
+                    waitTime = 2000L
+                    exitoAccion = true
+                }
 // En el stepRunnable, agregar los nuevos tipos de acciones:
 
                 "record_video_auto" -> {
@@ -2105,10 +2181,16 @@ class MyAccessibilityService : AccessibilityService() {
 
                 "type_text" -> {
                     val texto = accion.params?.get("texto") as? String
-                        ?: accion.params?.get("text") as? String  // fallback por si Gemini usa "text"
+                        ?: accion.params?.get("text") as? String
                         ?: ""
                     ultimoTextoEscrito = texto
                     Log.d(TAG, "│  type_text: '$texto'")
+
+                    // Modo compacto: ocultar barra, solo orb
+                    sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                        putExtra("compact", true)
+                        setPackage(packageName)
+                    })
 
                     if (texto.isBlank()) {
                         Log.w(TAG, "│  Texto vacío, ignorando")
@@ -2119,7 +2201,6 @@ class MyAccessibilityService : AccessibilityService() {
                             Log.e(TAG, "│  Sin ventana activa")
                             exitoAccion = false
                         } else {
-                            // Intento 1: campo con foco actual
                             val focusNode = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
                             if (focusNode != null && focusNode.isEditable) {
                                 val args = Bundle()
@@ -2128,10 +2209,8 @@ class MyAccessibilityService : AccessibilityService() {
                                 Log.d(TAG, "│ ${if (ok) "" else ""} type_text con foco: '$texto'")
                                 exitoAccion = ok
                             } else {
-                                // Intento 2: primer campo editable en árbol
                                 val editable = encontrarCampoEditable(root)
                                 if (editable != null) {
-                                    // Dar foco tocando el campo primero
                                     val bounds = Rect()
                                     editable.getBoundsInScreen(bounds)
                                     if (!bounds.isEmpty) {
@@ -2160,58 +2239,109 @@ class MyAccessibilityService : AccessibilityService() {
                         }
                     }
                     waitTime = 900L
+                    // Restaurar barra después de escribir
+                    handler.postDelayed({
+                        sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                            putExtra("compact", false)
+                            setPackage(packageName)
+                        })
+                    }, waitTime + 200L)
                 }
 
                 "tap_send_button" -> {
                     Log.d(TAG, "│  tap_send_button")
+                    // Modo compacto: ocultar barra, solo orb, mientras se envía
+                    sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                        putExtra("compact", true)
+                        setPackage(packageName)
+                    })
                     val candidatos = accion.params?.get("candidatos")
                         ?.toString()
                         ?.split(",")
+                        ?.map { it.trim() }
+                        ?.filter { it.isNotBlank() }
                         ?: listOf("Enviar", "Send", "send", "Enviar mensaje")
 
-                    val root = rootInActiveWindow
+                    // Raíz de la app real (WhatsApp), NO del overlay de Nexus
+                    val root = rootAppActiva()
                     if (root == null) {
                         Log.w(TAG, "│  Sin ventana activa")
                         exitoAccion = false
                     } else {
+                        val metrics = resources.displayMetrics
+                        val minY = metrics.heightPixels * 0.7f
                         var enviado = false
-                        for (candidato in candidatos) {
-                            val nodo = encontrarNodoPorTexto(root, candidato.trim())
-                            if (nodo != null) {
-                                var nodoClick: AccessibilityNodeInfo? = nodo
-                                while (nodoClick != null && !nodoClick.isClickable) {
-                                    nodoClick = nodoClick.parent
-                                }
-                                if (nodoClick != null && nodoClick.isClickable) {
-                                    nodoClick.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                                    Log.d(TAG, "│  Tap en '$candidato'")
-                                    enviado = true
-                                    break
-                                }
-                                val bounds = Rect()
-                                nodo.getBoundsInScreen(bounds)
-                                if (!bounds.isEmpty) {
-                                    tapCoordenadas(mapOf("x" to bounds.centerX(), "y" to bounds.centerY()))
-                                    Log.d(TAG, "│  Tap coords para '$candidato'")
-                                    enviado = true
-                                    break
+
+                        // 1) IDs nativos de WhatsApp (lo más confiable)
+                        val ids = listOf(
+                            "com.whatsapp:id/send",
+                            "com.whatsapp:id/conversation_send_button",
+                            "com.whatsapp:id/entry_send"
+                        )
+                        for (id in ids) {
+                            val nodos = runCatching {
+                                root.findAccessibilityNodeInfosByViewId(id)
+                            }.getOrNull()
+                            if (nodos.isNullOrEmpty()) continue
+                            val nodo = nodos.firstOrNull { it.packageName?.toString() != packageName }
+                                ?: nodos[0]
+                            val b = Rect()
+                            nodo.getBoundsInScreen(b)
+                            if (b.centerY() < minY) continue
+                            var nodoClick: AccessibilityNodeInfo? = nodo
+                            while (nodoClick != null && !nodoClick.isClickable) {
+                                nodoClick = nodoClick.parent
+                            }
+                            if (nodoClick != null && nodoClick.isClickable) {
+                                nodoClick.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                Log.d(TAG, "│  Tap por ID: $id")
+                                enviado = true
+                            }
+                            break
+                        }
+
+                        // 2) Búsqueda por texto (el overlay de Nexus ya queda excluido)
+                        if (!enviado) {
+                            for (candidato in candidatos) {
+                                val nodo = encontrarNodoPorTexto(root, candidato)
+                                if (nodo != null) {
+                                    val bounds = Rect()
+                                    nodo.getBoundsInScreen(bounds)
+                                    if (bounds.centerY() < minY) continue
+                                    var nodoClick: AccessibilityNodeInfo? = nodo
+                                    while (nodoClick != null && !nodoClick.isClickable) {
+                                        nodoClick = nodoClick.parent
+                                    }
+                                    if (nodoClick != null && nodoClick.isClickable) {
+                                        nodoClick.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                                        Log.d(TAG, "│  Tap en '$candidato'")
+                                        enviado = true
+                                        break
+                                    }
+                                    if (!bounds.isEmpty) {
+                                        tapCoordenadas(mapOf("x" to bounds.centerX(), "y" to bounds.centerY()))
+                                        Log.d(TAG, "│  Tap coords para '$candidato'")
+                                        enviado = true
+                                        break
+                                    }
                                 }
                             }
                         }
+
                         if (!enviado) {
-                            val elemento = buscarElementoPorTexto("Enviar")
-                                ?: buscarElementoPorTexto("Send")
-                            if (elemento != null) {
-                                tapCoordenadas(mapOf("x" to elemento.centerX, "y" to elemento.centerY))
-                                Log.d(TAG, "│  Tap fallback snapshot")
-                            } else {
-                                Log.w(TAG, "│  Botón no encontrado")
-                                exitoAccion = false
-                            }
+                            Log.w(TAG, "│  Botón no encontrado")
+                            exitoAccion = false
                         }
                     }
                     ultimoTextoEscrito = ""
                     waitTime = 800L
+                    // Restaurar barra después de enviar
+                    handler.postDelayed({
+                        sendBroadcast(Intent("JARVIS.SET_COMPACT_MODE").apply {
+                            putExtra("compact", false)
+                            setPackage(packageName)
+                        })
+                    }, waitTime + 200L)
                 }
 
                 "clear_text_field" -> {
@@ -2257,6 +2387,11 @@ class MyAccessibilityService : AccessibilityService() {
                     }
                     waitTime = 1000L
                 }
+                "dismiss_notifications" -> {
+                    Log.d(TAG, "│  dismiss_notifications")
+                    JarvisNotificationListener.instance?.descartarTodas()
+                    waitTime = 600L
+                }
                 "open_url" -> {
                     val url = accion.params?.get("url") as? String ?: ""
                     Log.d(TAG, "│ open_url: '$url'")
@@ -2288,6 +2423,7 @@ class MyAccessibilityService : AccessibilityService() {
 
             }
 
+            if (!exitoAccion) accionGlobalExitosa = false
             reportarAlServidor(textoUltimaOrden, intencionUltimaOrden, actions, exitoAccion, detalleError)
             Log.d(TAG, "└─  Esperando ${waitTime}ms antes de siguiente acción")
             handler.postDelayed(this, waitTime)
@@ -3003,23 +3139,40 @@ class MyAccessibilityService : AccessibilityService() {
 
     private fun encontrarNodoPorTexto(root: AccessibilityNodeInfo, texto: String): AccessibilityNodeInfo? {
         val textoLower = texto.lowercase().trim()
+        if (textoLower.isBlank()) return null
 
         val byText = root.findAccessibilityNodeInfosByText(texto)
         if (byText.isNotEmpty()) return byText[0]
 
-        fun buscarRecursivo(nodo: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        fun buscarExacto(nodo: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
             if (nodo == null) return null
             val nodeText = (nodo.text?.toString() ?: nodo.contentDescription?.toString() ?: "").lowercase()
-            if (nodeText.contains(textoLower) && (nodo.isClickable || nodo.parent?.isClickable == true)) {
+            if (nodeText.isNotBlank() && nodeText == textoLower &&
+                (nodo.isClickable || nodo.parent?.isClickable == true)) {
                 return nodo
             }
             for (i in 0 until nodo.childCount) {
-                val resultado = buscarRecursivo(nodo.getChild(i))
+                val resultado = buscarExacto(nodo.getChild(i))
                 if (resultado != null) return resultado
             }
             return null
         }
-        return buscarRecursivo(root)
+        buscarExacto(root)?.let { return it }
+
+        fun buscarPorContiene(nodo: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+            if (nodo == null) return null
+            val nodeText = (nodo.text?.toString() ?: nodo.contentDescription?.toString() ?: "").lowercase()
+            if (nodeText.isNotBlank() && nodeText.contains(textoLower) &&
+                (nodo.isClickable || nodo.parent?.isClickable == true)) {
+                return nodo
+            }
+            for (i in 0 until nodo.childCount) {
+                val resultado = buscarPorContiene(nodo.getChild(i))
+                if (resultado != null) return resultado
+            }
+            return null
+        }
+        return buscarPorContiene(root)
     }
 
     private fun encontrarCampoEditable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -3153,6 +3306,8 @@ class MyAccessibilityService : AccessibilityService() {
         }, 600) // esperar 600ms para que el diálogo aparezca
     }
     private fun actualizarSnapDePantalla(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastSnapshotTime < CACHE_DURATION) return
         val root = rootInActiveWindow ?: return
 
         val elementos = mutableListOf<ScreenElement>()
@@ -3226,6 +3381,7 @@ class MyAccessibilityService : AccessibilityService() {
             }
         }
         escanearNodo(root)
+        lastSnapshotTime = System.currentTimeMillis()
         lastSnapshot = ScreenSnapshot(
             timestamp = System.currentTimeMillis(),
             packageName = packageName,
@@ -3285,20 +3441,7 @@ class MyAccessibilityService : AccessibilityService() {
         texto: String, intencion: String, payload: List<ActionDto>,
         exito: Boolean, falla: String? = null
     ) {
-        val reporte = ReporteFeedback(
-            texto_original      = texto,
-            intencion_detectada = intencion,
-            json_generado       = payload,
-            resultado           = if (exito) "EXITO" else "ERROR",
-            error_detalle       = falla
-        )
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                RetrofitClient.feedbackApi.enviarFeedback(reporte)
-            } catch (e: Exception) {
-                Log.e(TAG, " Feedback: ${e.message}")
-            }
-        }
+        //  Feedback deshabilitado temporalmente: endpoint /retroalimentacion no implementado
     }
 
     override fun onDestroy() {

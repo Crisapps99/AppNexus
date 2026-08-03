@@ -5,6 +5,8 @@ import android.util.Log
 import com.example.myapplication.core.util.NexusCrashHandler
 import com.example.myapplication.core.util.NexusLogger
 import com.example.myapplication.core.util.TelemetryClient
+import com.example.myapplication.utils.ThemeStateManager
+import com.example.myapplication.utils.ThemeUtils
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
@@ -14,6 +16,9 @@ import com.google.firebase.auth.FirebaseAuth
 class JarApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+
+        ThemeUtils.applyTheme(this)
+        ThemeStateManager.init(this)
 
         NexusLogger.init(this)
         TelemetryClient.init(this)

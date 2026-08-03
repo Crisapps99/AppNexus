@@ -23,11 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.myapplication.ui.theme.LocalNexusColors
 
-// Colores base
-private val ColorBgDark = Color(0xFF1C1C1E)
-private val ColorCardBorder = Color(0xFF3A3A50).copy(alpha = 0.5f)
-private val ColorDivider = Color(0xFF3A3A50).copy(alpha = 0.6f)
 private val ColorSpotify = Color(0xFF1DB954)
 private val ColorYouTube = Color(0xFFFF0000)
 
@@ -43,6 +40,7 @@ fun MusicResultCard(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val nexusColors = LocalNexusColors.current
 
     // Identificación inteligente de links
     val spotifyUrl = externalUrls.find { it.contains("spotify.com", ignoreCase = true) || it.contains("spotify.com", ignoreCase = true) }
@@ -58,8 +56,8 @@ fun MusicResultCard(
         modifier = Modifier
             .fillMaxWidth()
             .shadow(16.dp, RoundedCornerShape(26.dp), spotColor = Color.Black.copy(alpha = 0.4f))
-            .background(ColorBgDark, RoundedCornerShape(26.dp))
-            .border(1.dp, ColorCardBorder, RoundedCornerShape(26.dp))
+            .background(nexusColors.surface, RoundedCornerShape(26.dp))
+            .border(1.dp, nexusColors.border.copy(alpha = 0.5f), RoundedCornerShape(26.dp))
             .clip(RoundedCornerShape(26.dp))
     ) {
         // Fondo con degradado "Glass"
@@ -69,8 +67,8 @@ fun MusicResultCard(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF2A2A3A).copy(alpha = 0.8f),
-                            ColorBgDark
+                            nexusColors.bubbleUser.copy(alpha = 0.8f),
+                            nexusColors.surface
                         )
                     )
                 )
@@ -91,13 +89,13 @@ fun MusicResultCard(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
-                            .background(Color(0xFF4DEEE9), CircleShape)
-                            .shadow(8.dp, spotColor = Color(0xFF4DEEE9))
+                            .background(nexusColors.accentCyan, CircleShape)
+                            .shadow(8.dp, spotColor = nexusColors.accentCyan)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "MÚSICA IDENTIFICADA",
-                        color = Color(0xFFA0A0B0),
+                        color = nexusColors.textTertiary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.5.sp
@@ -107,7 +105,7 @@ fun MusicResultCard(
                 Box(
                     modifier = Modifier
                         .size(28.dp)
-                        .background(Color(0xFF3A3A50).copy(alpha = 0.4f), CircleShape)
+                        .background(nexusColors.bubbleAssistant.copy(alpha = 0.4f), CircleShape)
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center
                 ) {
@@ -138,7 +136,7 @@ fun MusicResultCard(
                         modifier = Modifier
                             .size(96.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xFF2A2A3A)),
+                            .background(nexusColors.bubbleUser),
                         contentAlignment = Alignment.Center
                     ) {
                         Text("", fontSize = 36.sp)
@@ -160,7 +158,7 @@ fun MusicResultCard(
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = artist,
-                        color = Color(0xFF4DEEE9), // Color de acento para el artista
+                        color = nexusColors.accentCyan, // Color de acento para el artista
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -176,7 +174,7 @@ fun MusicResultCard(
             // ─────────────────────────────────────────────────────────────────
 
             // Línea separadora superior
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ColorDivider))
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(nexusColors.divider))
 
             Row(
                 modifier = Modifier
@@ -194,7 +192,7 @@ fun MusicResultCard(
                 )
 
                 // Divisor Vertical
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(ColorDivider))
+                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(nexusColors.divider))
 
                 // Bloque: Género
                 MetadataItem(
@@ -204,7 +202,7 @@ fun MusicResultCard(
                 )
 
                 // Divisor Vertical
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(ColorDivider))
+                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(nexusColors.divider))
 
                 // Bloque: Duración
                 MetadataItem(
@@ -215,7 +213,7 @@ fun MusicResultCard(
             }
 
             // Línea separadora inferior
-            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(ColorDivider))
+            Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(nexusColors.divider))
 
             Spacer(modifier = Modifier.height(20.dp))
 
@@ -247,7 +245,7 @@ fun MusicResultCard(
                 if (spotifyUrl == null && youtubeUrl == null && externalUrls.isNotEmpty()) {
                     PlatformButton(
                         text = "Escuchar",
-                        accentColor = Color(0xFF4DEEE9),
+                        accentColor = nexusColors.accentCyan,
                         modifier = Modifier.weight(1f),
                         onClick = { openExternalUrl(context, externalUrls.first()) }
                     )
@@ -263,13 +261,14 @@ fun MusicResultCard(
 
 @Composable
 private fun MetadataItem(label: String, value: String, modifier: Modifier = Modifier) {
+    val nexusColors = LocalNexusColors.current
     Column(
         modifier = modifier.padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
             text = label,
-            color = Color(0xFF888899),
+            color = nexusColors.textTertiary,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.sp,
@@ -296,10 +295,11 @@ private fun PlatformButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val nexusColors = LocalNexusColors.current
     Box(
         modifier = modifier
             .height(44.dp)
-            .background(Color(0xFF2C2C3A), RoundedCornerShape(14.dp))
+            .background(nexusColors.chipBg, RoundedCornerShape(14.dp))
             .border(1.dp, accentColor.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
             .clip(RoundedCornerShape(14.dp))
             .clickable { onClick() },

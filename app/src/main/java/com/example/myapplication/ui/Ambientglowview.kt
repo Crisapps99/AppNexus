@@ -11,11 +11,19 @@ import android.view.View
  * RadialGradient + BlurMaskFilter, idéntico al HTML.
  */
 class AmbientGlowView @JvmOverloads constructor(
-    context: Context, attrs: AttributeSet? = null
+    context: Context, attrs: AttributeSet? = null,
+    private var cyanColor: Int = Color.argb(60, 0, 218, 243),
+    private var violetColor: Int = Color.argb(40, 180, 171, 255)
 ) : View(context, attrs) {
 
     private val paintCyan = Paint(Paint.ANTI_ALIAS_FLAG)
     private val paintViolet = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun setThemeColors(cyan: Int, violet: Int) {
+        cyanColor = cyan
+        violetColor = violet
+        invalidate()
+    }
 
     init {
         setLayerType(LAYER_TYPE_SOFTWARE, null)
@@ -29,7 +37,7 @@ class AmbientGlowView @JvmOverloads constructor(
         val cyanR = w * 0.55f
         paintCyan.shader = RadialGradient(
             0f, 0f, cyanR,
-            intArrayOf(Color.argb(60, 0, 218, 243), Color.TRANSPARENT),
+            intArrayOf(cyanColor, Color.TRANSPARENT),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -40,7 +48,7 @@ class AmbientGlowView @JvmOverloads constructor(
         val violetR = w * 0.65f
         paintViolet.shader = RadialGradient(
             w, h, violetR,
-            intArrayOf(Color.argb(40, 180, 171, 255), Color.TRANSPARENT),
+            intArrayOf(violetColor, Color.TRANSPARENT),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )

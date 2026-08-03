@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NEXUS" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorPrimaryVariant">@color/primary_variant</item>
+        <item name="colorSecondary">@color/secondary</item>
+        <item name="colorSecondaryVariant">@color/primary_variant</item>
+        <item name="colorBackground">@color/background</item>
+        <item name="android:colorBackground">@color/background</item>
+        <item name="colorSurface">@color/surface</item>
+        <item name="colorSurfaceVariant">@color/surface_variant</item>
+        <item name="colorTextPrimary">@color/text_primary</item>
+        <item name="colorTextSecondary">@color/text_secondary</item>
+        <item name="colorTextTertiary">@color/text_tertiary</item>
+        <item name="colorTextHint">@color/text_hint</item>
+        <item name="android:textColorPrimary">@color/text_primary</item>
+        <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="colorAccentCyan">@color/accent_cyan</item>
+        <item name="colorAccentRed">@color/accent_red</item>
+        <item name="colorError">@color/accent_red</item>
+        <item name="colorOrbGlow">@color/orb_glow</item>
+        <item name="colorOrbCore">@color/orb_core</item>
+        <item name="colorOrbPulse">@color/orb_pulse</item>
+        <item name="colorStatusDot">@color/status_dot</item>
+        <item name="colorButtonOuter">@color/button_outer</item>
+        <item name="colorButtonInner">@color/button_inner</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+        <item name="android:windowBackground">@color/background</item>
+    </style>
+</resources>

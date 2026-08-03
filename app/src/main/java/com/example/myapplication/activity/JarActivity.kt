@@ -13,10 +13,21 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.lifecycle.lifecycleScope
 import com.example.myapplication.core.audio.ContinuousVoiceEngine
 import com.example.myapplication.service.JarvisOverlayService
+import com.example.myapplication.ui.NexusBackground
 import com.example.myapplication.ui.screens.MainScreen
+import com.example.myapplication.ui.theme.NexusTheme
 import com.example.myapplication.viewmodel.JarPhase
 import com.example.myapplication.viewmodel.JarVm
 import kotlinx.coroutines.*
@@ -78,22 +89,27 @@ class JarActivity : ComponentActivity() {
         }
 
         setContent {
-            MainScreen(
-                vm = vm,
-                onMicClick = {
-                    if (vm.state.value.phase == JarPhase.WAITING_WAKEWORD ||
-                        vm.state.value.phase == JarPhase.INTRO) {
-                        startManualListening()
-                    }
-                },
-                onStopListening = {
-                    stopManualListening()
+            NexusTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NexusBackground()
+                    MainScreen(
+                        vm = vm,
+                        onMicClick = {
+                            if (vm.state.value.phase == JarPhase.WAITING_WAKEWORD ||
+                                vm.state.value.phase == JarPhase.INTRO) {
+                                startManualListening()
+                            }
+                        },
+                        onStopListening = {
+                            stopManualListening()
+                        }
+                    )
                 }
-            )
+            }
         }
     }
 
-    // ─────────── CONFIGURACIÓN TTS ───────────
+    // ─────────── CONFIGURACIÓN TTS ───────────-
     private fun setupTts() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {

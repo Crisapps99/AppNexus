@@ -54,6 +54,13 @@ object ThemeUtils {
     }
 
     /**
+     * Guardar la preferencia de tema (público para uso sin recreate)
+     */
+    fun saveThemeNoRecreate(context: Context, theme: ThemeMode) {
+        saveTheme(context, theme)
+    }
+
+    /**
      * Guardar la preferencia de tema
      */
     private fun saveTheme(context: Context, theme: ThemeMode) {
@@ -74,5 +81,15 @@ object ThemeUtils {
      */
     fun getColorByTheme(context: Context, darkColor: Int, lightColor: Int): Int {
         return if (isDarkMode(context)) darkColor else lightColor
+    }
+
+    /**
+     * Alternar tema desde Settings sin necesitar AppCompatActivity
+     */
+    fun setThemeFromSettings(context: Context, isDark: Boolean) {
+        AppCompatDelegate.setDefaultNightMode(
+            if (isDark) AppCompatDelegate.MODE_NIGHT_YES
+            else AppCompatDelegate.MODE_NIGHT_NO
+        )
     }
 }

@@ -51,6 +51,7 @@ import com.example.myapplication.model.ScreenElement
 import com.example.myapplication.ui.JarvisOverlayUiState
 import com.example.myapplication.ui.StepStatus
 import com.example.myapplication.ui.ProcessingStep
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.myapplication.grpc.NexusWebSocketClient
 import com.example.myapplication.ui.BarColorMode
@@ -175,9 +176,11 @@ class JarvisVoiceController(
 //    private var geminiClient: GeminiLiveClient? = null
 //    private var audioStreamer: AudioStreamer? = null
     private var backendApi: BackendClassifierService? = null
-    private var geminiLiveActive = false
+    var geminiLiveActive = false
+        private set
     var usarGeminiLive: Boolean = true
     private var geminiSdkClient: GeminiLiveSdkClient? = null
+    private var geminiWarmClient: GeminiLiveSdkClient? = null
     // ────────────────────────────────────────────────────────────────────────
     // INICIALIZACIÓN
     // ────────────────────────────────────────────────────────────────────────
@@ -199,9 +202,12 @@ class JarvisVoiceController(
         voiceEngine = ContinuousVoiceEngine(
             context = context,
             onWakeWordDetected = {
-                Log.d(TAG, "Wakeword detectado por Vosk")
                 if (usarGeminiLive) {
-                    Log.d(TAG, "usarGeminiLive=true → startGeminiLive()")
+                    if (geminiLiveActive){
+                        voiceEngine.cancelWakeWordHandling()
+                        Log.d(TAG, "Wake word ingnorado por gemini Lvive")
+                        return@ContinuousVoiceEngine
+                    }
                     startGeminiLive()
                     return@ContinuousVoiceEngine
                 }
@@ -299,7 +305,24 @@ class JarvisVoiceController(
         }
         registrarReceivers()
         setState(JarvisState.IDLE)
+        prewarmGeminiLive()
         com.example.myapplication.core.util.NexusLogger.i(TAG, "Controlador inicializado")
+    }
+    private fun prewarmGeminiLive() {
+        if (!usarGeminiLive || geminiLiveActive || geminiWarmClient != null) return
+        if (BuildConfig.GEMINI_API_KEY.isBlank()) return
+
+        val cliente = GeminiLiveSdkClient(context, scope)
+        geminiWarmClient = cliente
+        scope.launch {
+            try {
+                cliente.connect(autoStartAudio = false)
+                com.example.myapplication.core.util.NexusLogger.d(TAG, "🔥 Gemini Live precalentado")
+            } catch (e: Exception) {
+                com.example.myapplication.core.util.NexusLogger.w(TAG, "No se pudo precalentar Gemini Live: ${e.message}")
+                if (geminiWarmClient === cliente) geminiWarmClient = null
+            }
+        }
     }
 
     fun startGeminiLive() {
@@ -318,13 +341,17 @@ class JarvisVoiceController(
         voiceEngine.cancelWakeWordHandling()
         voiceEngine.pauseCapture()
 
-        audioManagerSystem.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
-        audioManagerSystem.isSpeakerphoneOn = true
-        audioManagerSystem.setParameters("aec_enabled=true")
-        audioManagerSystem.setParameters("ns_enabled=true")
-
-        geminiSdkClient = GeminiLiveSdkClient(context, scope)
+        scope.launch(Dispatchers.IO) {
+            audioManagerSystem.mode = android.media.AudioManager.MODE_IN_COMMUNICATION
+            audioManagerSystem.isSpeakerphoneOn = true
+            audioManagerSystem.setParameters("aec_enabled=true")
+            audioManagerSystem.setParameters("ns_enabled=true")
+        }
+        val clientePrecalentado = geminiWarmClient
+        geminiSdkClient = clientePrecalentado ?: GeminiLiveSdkClient(context, scope)
+        geminiWarmClient = null
         backendApi = createBackendApi()
+
         geminiLiveActive = true
         sesionActiva = true
 
@@ -334,7 +361,12 @@ class JarvisVoiceController(
             supervisorScope {
                 launch {
                     try {
-                        geminiSdkClient?.connect()
+                        if (clientePrecalentado != null && clientePrecalentado.estaPrecalentado()) {
+                            com.example.myapplication.core.util.NexusLogger.d(TAG, "⚡ Sesión precalentada, saltando connect()")
+                            clientePrecalentado.resumeCapture()
+                        } else {
+                            geminiSdkClient?.connect()
+                        }
                     } catch (e: Exception) {
                         com.example.myapplication.core.util.NexusLogger.e(TAG, "Error conectando Gemini Live SDK: ${e.message}", e)
                         stopGeminiLive()
@@ -366,10 +398,28 @@ class JarvisVoiceController(
                             )
                             ejecutarAccionesTecnicas(localResult.actions, comando, "gemini_local")
                             hacerVibrar(100)
+
+                            val resultadoDeferred = CompletableDeferred<Pair<String, Boolean>>()
+                            val actionResultReceiver = object : BroadcastReceiver() {
+                                override fun onReceive(ctx: Context?, intent: Intent?) {
+                                    val success = intent?.getBooleanExtra("success", true) ?: true
+                                    val msg = if (success) localResult.responseText else "No pude completar la acción"
+                                    resultadoDeferred.complete(msg to success)
+                                }
+                            }
+                            val filter = IntentFilter("JARVIS.ACTION_RESULT")
+                            context.registerReceiver(actionResultReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+
+                            val (msgLocal, successLocal) = withTimeoutOrNull(5000L) {
+                                resultadoDeferred.await()
+                            } ?: (localResult.responseText to true)
+
+                            runCatching { context.unregisterReceiver(actionResultReceiver) }
+
                             geminiSdkClient?.sendToolResponse(
                                 id,
-                                localResult.responseText,
-                                success = true
+                                msgLocal,
+                                success = successLocal
                             )
                             textoUsuarioActual.clear()
                             ui.updateUserTranscription("")
@@ -392,11 +442,12 @@ class JarvisVoiceController(
                             return@collect
                         }
 
-                        // Obtener ubicación para el contexto
+                        // Obtener ubicación para el contexto (timeout corto: esto está en el
+                        // camino crítico de la respuesta hablada de Gemini Live)
                         var latitude: Double? = null
                         var longitude: Double? = null
                         try {
-                            val location = withTimeoutOrNull(5_000L) {
+                            val location = withTimeoutOrNull(1_500L) {
                                 LocationHelper.getCurrentLocation(context)
                             }
                             if (location != null) {
@@ -404,6 +455,33 @@ class JarvisVoiceController(
                                 longitude = location.longitude
                             }
                         } catch (_: Exception) {
+                        }
+
+                        // Detectar si la consulta necesita ubicación (lugares, recomendaciones)
+                        val palabrasUbicacion = listOf(
+                            "cerca", "cercano", "cercana", "recomienda", "recomendación",
+                            "recomendaciones", "dónde", "donde", "lugar", "lugares",
+                            "restaurante", "restaurantes", "hotel", "hoteles", "cafetería",
+                            "café", "bar", "bares", "farmacia", "farmacias", "cerca de mí",
+                            "qué hay", "que hay", "alrededor", "ubicación", "ubicacion"
+                        )
+                        val necesitaUbicacion = palabrasUbicacion.any { comando.lowercase().contains(it) }
+
+                        if (necesitaUbicacion && latitude == null) {
+                            val permisoLocation = ActivityCompat.checkSelfPermission(
+                                context, Manifest.permission.ACCESS_FINE_LOCATION
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!permisoLocation) {
+                                geminiSdkClient?.sendToolResponse(
+                                    id,
+                                    "Para buscar lugares cerca de ti necesito tu ubicación. " +
+                                            "¿Puedes activarla desde los ajustes del dispositivo?",
+                                    success = true
+                                )
+                                textoUsuarioActual.clear()
+                                ui.updateUserTranscription("")
+                                return@collect
+                            }
                         }
 
                         try {
@@ -543,6 +621,11 @@ class JarvisVoiceController(
 
         porcupineController?.reanudarPorcupine()
         Log.d(TAG, "Gemini Live SDK detenido")
+
+        scope.launch {
+            delay(500)
+            prewarmGeminiLive()
+        }
     }
     private fun executeAndroidActions(payload: List<Map<String, Any>>?) {
         if (payload.isNullOrEmpty()) return
@@ -603,6 +686,26 @@ class JarvisVoiceController(
                     val message = params["message"] as? String ?: ""
                     if (contact.isNotBlank() && message.isNotBlank()) {
                         ActionExecutor.sendWhatsAppMessage(context, contact, message)
+                    }
+                }
+                "open_whatsapp_chat" -> {
+                    val contact = params["contact"] as? String ?: ""
+                    if (contact.isNotBlank()) {
+                        ActionExecutor.openWhatsAppChat(context, contact)
+                    }
+                }
+                "type_text" -> {
+                    val texto = params["texto"] as? String ?: params["text"] as? String ?: ""
+                    if (texto.isNotBlank()) {
+                        val actionDto = ActionDto(
+                            tipo = "type_text",
+                            params = mapOf("texto" to texto)
+                        )
+                        ejecutarAccionesTecnicas(
+                            listOf(actionDto),
+                            "type_text_action",
+                            "websocket_payload"
+                        )
                     }
                 }
                 "send_telegram" -> {
@@ -2317,6 +2420,12 @@ class JarvisVoiceController(
                     }
                     player.release()
                     elMediaPlayer = null
+                }
+
+                // 2.5 Cerrar sesión Gemini Live si está activa (evita voz fantasma
+                //     con el mic apagado y reconexión lenta en el siguiente encendido)
+                if (geminiLiveActive) {
+                    stopGeminiLive()
                 }
 
                 // 3. Limpiar los efectos visuales del Orbe y actualizar el estado

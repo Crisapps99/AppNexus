@@ -65,8 +65,10 @@ class JarvisNotificationListener : NotificationListenerService() {
         //  FIX: Usar getCharSequence para evitar ClassCastException (SpannableString)
         val item = convertirSbn(sbn) ?: return
 
-        Log.d(TAG, " Nueva: [${item.appName}] ${item.title}: ${item.body.take(60)}")
-        NotificationMemory.addNotification(item)
+        // Solo loguear si es nueva o cambió el contenido (evita ruido por re-posts del sistema)
+        if (NotificationMemory.addNotification(item)) {
+            Log.d(TAG, " Nueva: [${item.appName}] ${item.title}: ${item.body.take(60)}")
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
